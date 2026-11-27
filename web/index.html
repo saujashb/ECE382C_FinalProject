@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#f7f8fc" />
+  <title>FlowScope · Java CFG & Test Coverage Analyzer</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-icon">◇</span><div><b>FlowScope</b><small>SOFTWARE TESTING STUDIO</small></div></div>
+      <div class="sidebar-scroll">
+        <div class="side-label">WORKSPACE</div>
+        <div class="section-header"><span>Java source code</span><span class="lang-pill">JAVA</span></div>
+        <p class="hint">Paste a Java class, then analyze its methods.</p>
+        <textarea id="source" spellcheck="false" aria-label="Java source code"></textarea>
+        <div class="source-meta"><span id="source-lines">0 lines</span><span>JDK parser</span></div>
+        <button class="primary-btn" id="analyze-btn"><span>⌁</span> Analyze source <span class="arrow">→</span></button>
+        <button class="subtle-btn" id="example-btn">↺ &nbsp; Restore example</button>
+        <hr class="side-rule" />
+        <div class="side-label">METHOD</div>
+        <select id="method-select" aria-label="Select method"><option>Run analysis first</option></select>
+        <p class="hint method-hint" id="method-description">Each method gets an independent control-flow graph.</p>
+        <div class="sidebar-bottom"><div class="privacy-dot"></div><div><strong>Local & private</strong><small>Your code is parsed locally and never executed.</small></div></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div><div class="eyebrow">PROJECT WORKSPACE <span class="slash">/</span> ANALYZER</div><h1>Control flow, clarified<span class="heading-dot">.</span></h1><p>Explore execution paths. Measure structural coverage. Find what you're missing.</p></div>
+        <div class="topbar-right"><button id="export-btn" class="outlined-btn export-btn">↓ &nbsp; Export report</button> <span class="live-indicator"><i></i> Ready to analyze</span></div>
+      </div>
+
+      <div class="stat-grid" id="stats">
+        <div class="stat-card"><div class="stat-label">CFG NODES <span class="mini-icon">▦</span></div><div class="stat-value" id="stat-nodes">—</div><div class="stat-caption">Control-flow building blocks</div></div>
+        <div class="stat-card"><div class="stat-label">EDGES <span class="mini-icon">⤴</span></div><div class="stat-value" id="stat-edges">—</div><div class="stat-caption">Possible transitions</div></div>
+        <div class="stat-card"><div class="stat-label">PRIME PATHS <span class="mini-icon">◇</span></div><div class="stat-value" id="stat-prime">—</div><div class="stat-caption">Maximal simple paths</div></div>
+        <div class="stat-card coverage-stat"><div class="stat-label">TRACE COVERAGE <span class="mini-icon">◉</span></div><div class="stat-value" id="stat-coverage">0<span class="pct">%</span></div><div class="stat-caption" id="coverage-caption">0 requirements covered</div><div class="progress-line"><span id="overall-progress"></span></div></div>
+      </div>
+
+      <section class="workbench">
+        <div class="workbench-header">
+          <div class="tabs" role="tablist" aria-label="Analyzer views">
+            <button id="tab-graph" class="tab active" data-tab="graph">◈ <span>Flow graph</span></button>
+            <button id="tab-requirements" class="tab" data-tab="requirements">☷ <span>Requirements</span><em id="requirements-count">0</em></button>
+            <button id="tab-tests" class="tab" data-tab="tests">✓ <span>Test coverage</span><em id="tests-count">0</em></button>
+          </div>
+          <div class="tools"><button class="icon-btn" id="zoom-out" title="Zoom out">−</button><span id="zoom-display">100%</span><button class="icon-btn" id="zoom-in" title="Zoom in">+</button><button class="icon-btn" id="zoom-reset" title="Reset zoom">⤢</button></div>
+        </div>
+        <div class="panel active" id="panel-graph">
+          <div class="graph-toolbar"><div class="toolbar-text"><strong id="graph-title">Control flow graph</strong><span id="graph-subtitle">Analyze a Java method to generate its CFG.</span></div><button class="outlined-btn" id="fit-btn">⤢ &nbsp; Fit view</button></div>
+          <div id="graph-scroll" class="graph-scroll"><svg id="graph" role="img" aria-label="Java control flow graph"></svg></div>
+          <div class="graph-footer"><div class="legend"><span><i class="lg-entry"></i> Start / exit</span><span><i class="lg-decision"></i> Decision</span><span><i class="lg-action"></i> Statement</span><span><i class="lg-highlight"></i> Selected path</span></div><div class="legend-tip">Click a node for details</div></div>
+          <div id="node-detail" class="node-detail" hidden></div>
+        </div>
+        <div class="panel" id="panel-requirements">
+          <div class="req-header"><div><h2>Coverage requirements</h2><p>All paths are defined over graph node IDs. Select a suggested walk to visualize it.</p></div><select id="type-filter" aria-label="Filter coverage type"><option value="all">All criteria</option><option value="node">Node coverage</option><option value="edge">Edge coverage</option><option value="edge-pair">Edge-pair coverage</option><option value="prime">Prime-path coverage</option></select></div>
+          <div class="type-summary" id="type-summary"></div>
+          <div class="req-search"><input id="req-search" type="search" placeholder="Search requirement IDs or paths…" aria-label="Search requirements" /><span id="req-visible"></span></div>
+          <div class="requirement-list" id="requirement-list"></div>
+        </div>
+        <div class="panel" id="panel-tests">
+          <div class="tests-overview"><div><h2>Test path coverage</h2><p>Enter observed CFG node sequences from tests. Suggested walks are hypothetical simulations, not executed tests.</p></div><button class="outlined-btn" id="clear-tests">Clear tests</button></div>
+          <div class="criterion-grid" id="criterion-grid"></div>
+          <div class="test-two-col"><div class="test-entry"><h3>Add a test path</h3><label for="test-name">Test name</label><input id="test-name" placeholder="e.g., zero input" value="Test 1" /><label for="test-path">Observed node trace</label><textarea id="test-path" spellcheck="false" placeholder="e.g., N8 → N4 → N1 → N0"></textarea><div class="small-hint">Use comma, space, or → separators. Traces must follow CFG edges from ENTRY to EXIT. Do not substitute hypothetical paths for actual observations.</div><button id="add-test" class="primary-btn">+ &nbsp; Add test path</button><div id="test-error" class="form-error" role="alert"></div></div><div class="test-list-wrap"><div class="test-list-head"><h3>Recorded paths</h3><span id="test-total-label">0 saved</span></div><div id="test-list" class="test-list"></div></div></div>
+        </div>
+      </section>
+      <div class="notice" id="notices"><b>Modeling note</b> Analysis uses a statement-level CFG. The tool does not execute Java code or derive feasible inputs for suggested paths.</div>
+      <footer class="footer">FlowScope <span>·</span> ECE 382C Software Testing <span>·</span> Graph-theoretic structural coverage</footer>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

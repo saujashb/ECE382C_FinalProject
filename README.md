@@ -1,0 +1,159 @@
+# FlowScope
+### Automated Control Flow Graph & Test Coverage Analyzer
+
+An interactive, local web application for **ECE 382C Software Testing** by **Shentong Zhong and Saujash Barman**. Paste Java source code and automatically generate a **statement-level control-flow graph (CFG)**, enumerate structural coverage requirements, score test execution traces, and generate short graph-valid paths that tour requirements.
+
+![FlowScope application screenshot](preview.png)
+
+## Requirements
+
+- **JDK 17 or newer** (including `javac`, not just the Java runtime).
+- A modern browser (Chrome, Safari, Firefox, or Edge).
+- No Maven, npm, pip, Python, cloud account, or external Java dependencies.
+
+## Launch
+
+**macOS / Linux**
+
+```bash
+git clone https://github.com/saujashb/ECE382C_FinalProject.git
+cd ECE382C_FinalProject
+./scripts/run.sh
+```
+
+If you downloaded the GitHub ZIP rather than cloning, extract it, open a terminal inside its extracted top-level directory, and run `./scripts/run.sh`.
+
+**Windows Command Prompt**
+
+```bat
+git clone https://github.com/saujashb/ECE382C_FinalProject.git
+cd ECE382C_FinalProject
+scripts\run.bat
+```
+
+Open **http://localhost:8080** in your browser. Stop the server using Ctrl+C.
+
+A custom port can be specified as `./scripts/run.sh 9090` (macOS/Linux) or `scripts\run.bat 9090` (Windows).
+
+For a quick sanity check:
+
+```bash
+./scripts/test.sh
+```
+
+The main launch script recompiles `src/*.java` into `build/`, then launches a server listening on **127.0.0.1** only.
+
+## Quick demo
+
+1. On launch, the sample Java source is preloaded and analyzed automatically.
+2. Select either `Example.categorize(int)` or `Example.countdown(int)` in the sidebar.
+3. Open **Flow graph** to inspect each entry/exit, branch, action, and labeled transition. Click any node to see its description and source line.
+4. Open **Requirements** to view node, edge, edge-pair, and prime-path requirements. Filter by coverage type. Click a requirement path to highlight a suggested complete walk on the graph.
+5. Click **Simulate** to add that *hypothetical* walk as an example path. It contributes to the trace-coverage calculation, but **does not constitute evidence that a real test executed it**.
+6. Open **Test coverage** to enter actual recorded node traces (e.g. `N13 N9 N10 N0` on the included `categorize` sample), with spaces, commas or arrow characters between IDs. Only ENTRY-to-EXIT walks whose consecutive node pairs are CFG edges will be accepted.
+7. View coverage percentages for each criterion; export a full JSON report with the **Export report** button.
+
+## Features
+
+| Capability | Implemented |
+|---|---|
+| Parse Java classes and discover methods | Yes |
+| Generate CFGs for `if` / `else`, `while`, `do-while`, `for`, enhanced `for`, `switch`, `return`, `throw`, `break`, `continue` | Yes |
+| Handle nested control-flow constructs and normal loop back-edges | Yes |
+| Node, edge, edge-pair requirements | Yes |
+| Prime-path enumeration (maximal simple paths and cycles) | Yes |
+| Score user-supplied observed node traces with direct subpath touring | Yes |
+| Graph-valid, shortest-connector walk recommendations | Yes |
+| Display coverage by criterion, highlight routes, select methods, export reports | Yes |
+| Automatically run/instrument JUnit tests and collect traces | **No** (see limitations) |
+| Prove path feasibility or synthesize concrete Java input values | **No** |
+
+## Structural coverage definitions
+
+For a CFG \(G=(V,E)\):
+
+- **Node coverage:** Every reachable vertex must appear somewhere in at least one recorded test trace.
+- **Edge coverage:** Every directed edge \((u,v)\) must appear as consecutive nodes in a trace.
+- **Edge-pair coverage:** Every consecutive pair of edges \((u,v),(v,w)\) must be traversed consecutively, so the trace contains `[u, v, w]`.
+- **Prime-path coverage:** Enumerate every simple path that is not a **proper contiguous subpath** of any other simple path. Simple cycles may repeat only their starting vertex at the end. A trace satisfies a prime path if it contains the entire prime-path node sequence contiguously (**direct touring**).
+
+The analyzer enumerates all simple paths by bounded DFS, sorts by descending path length, then retains paths not contained in longer simple paths. It derives a recommended complete walk for each requirement by concatenating:
+
+`shortest(ENTRY, first_requirement_node) + requirement + shortest(last_requirement_node, EXIT)`
+
+Duplicate connector junction vertices are removed. Paths are validated on CFG edges. **These are structural walks, not guaranteed feasible Java executions**: different branches may impose contradictory conditions.
+
+## Data model
+
+The `POST /api/analyze` endpoint accepts the Java source as `text/plain; charset=UTF-8` and returns JSON:
+
+```json
+{
+  "methods": [{
+    "id": "m0",
+    "name": "Example.categorize(int)",
+    "entry": "N13",
+    "exit": "N0",
+    "nodes": [{"id": "N13", "label": "ENTRY", "type": "entry", "line": 2}],
+    "edges": [{"from": "N13", "to": "N9", "label": ""}],
+    "requirements": [{"id": "node_N13", "type": "node", "path": ["N13"]}],
+    "suggestions": {"node_N13": ["N13", "N9", "N10", "N0"]},
+    "warnings": []
+  }]
+}
+```
+
+The JSON snippet above is **illustrative and abridged**, not a complete API response. Only source code is sent from the UI to the local server; analysis is entirely local. The server **never executes the submitted code**.
+
+## Implementation
+
+```text
+ECE382C_FinalProject/
+├── README.md
+├── .gitignore
+├── .github/workflows/java-tests.yml
+├── src/
+│   ├── Analyzer.java      Java AST → CFG construction
+│   ├── Graph.java         Node/edge graph representation
+│   ├── PathAnalysis.java  Structural requirements and paths
+│   ├── Json.java          Minimal JSON serializer
+│   ├── Server.java        Local HTTP server and REST endpoint
+│   └── SelfTest.java      Algorithm regression suite
+├── web/
+│   ├── index.html         Dashboard markup
+│   ├── styles.css         Responsive app styles
+│   └── app.js             SVG graph, coverage, filters, and forms
+├── examples/Example.java
+├── scripts/run.sh
+├── scripts/run.bat
+└── scripts/test.sh
+```
+
+The original proposal mentioned **JavaParser** and a library such as **JGraphT**. This implementation uses the **JDK Compiler Tree API** (`com.sun.source.tree`, `JavacTask`) as an equivalent, real Java syntax parser. CFG and graph algorithms are implemented in the repository so the demo is dependency-free.
+
+## Scope and important limitations
+
+- The graph is **statement-level**, not expression-level. Short-circuit `&&`/`||`, ternary expressions, evaluation order inside statements, implicit runtime exceptions, polymorphic dispatch, and interprocedural effects are not expanded into separate CFG nodes. This is displayed as a modeling warning in the UI.
+- For accuracy, unsupported control-flow constructs such as `try`/`catch`/`finally`, labeled breaks/continues, and `assert` produce an explicit analysis error rather than silently drawing inaccurate edges.
+- Direct `throw` statements connect to the method exit and carry an exception-flow warning.
+- Traces are **entered manually**. This app does not instrument or run Java test suites, and it does not automatically map input values to executed branches. To evaluate actual test executions, a user must obtain their node sequences with instrumentation outside the app. **The Simulate control only adds hypothetical graph walks**.
+- Prime-path requirements can be structurally impossible to tour in a particular real execution. Suggested walks are BFS-minimal connections in the graph, not SAT/SMT-solved feasible tests.
+- Requirements are capped at **240 CFG nodes**, **6,000 enumerated simple paths**, **2,000 prime paths**, **7,000 requirements**, and **100 KB Java source** per request; excessive requests fail with a clear message instead of returning truncated results.
+- The app parses one pasted Java source file at a time, with all methods (including methods in nested classes) returned in a selectable list. It does not perform type checking, compile uploaded classes, or resolve external classpaths.
+- Branch edges with identical endpoints are merged. The trace model distinguishes transitions by consecutive node IDs, not by separately labeled parallel edges.
+- Test records are **in-memory in the browser tab** and clear on fresh analysis or page reload. Export a report to keep a durable snapshot.
+
+## Verification
+
+The built-in regression suite tests if/else, for with break and continue, do/while, switch, multiple methods, parse errors, unsupported control flow, and all four coverage types. It also verifies that every offered suggestion is an ENTRY-to-EXIT walk that contains its claimed coverage requirement.
+
+```bash
+javac -encoding UTF-8 -d build src/*.java
+java -ea -cp build SelfTest
+```
+
+UI interaction checks were performed in a Chromium browser for method switching, CFG rendering, requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
+
+## Collaboration
+
+Built as an editable starter implementation for the proposed project **Automated Control Flow Graph and Test Coverage Analyzer**. The GitHub Actions workflow runs the Java regression suite on each push and pull request.

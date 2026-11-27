@@ -1,0 +1,14 @@
+# Compiled Java classes
+/build/
+*.class
+
+# IDE and OS-generated files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Temporary files and logs
+*.log
+*.tmp
