@@ -32,7 +32,7 @@ const EXAMPLE = `public class Example {
 const TYPES = ['node', 'edge', 'edge-pair', 'prime'];
 const LABELS = {'node':'Node','edge':'Edge','edge-pair':'Edge pair','prime':'Prime path'};
 let allMethods = [], current = null, testsByMethod = {}, activeTab = 'graph', zoom = 1, highlighted = [], selectedNode = null, noticeTimer;
-let drawPositions = new Map();
+let graphView=null, drawSequence=0;
 
 function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function toast(message){const t=$('toast');t.textContent=message;t.classList.add('show');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>t.classList.remove('show'),3200);}
@@ -70,6 +70,8 @@ async function analyze(){
 }
 function selectMethod(index){
   current=allMethods[index]||null;highlighted=[];selectedNode=null;zoom=1;
+  graphView=current?new FlowGraphView(current):null;
+  if(graphView)graphView.setGrouping($('group-statements').checked);
   $('method-select').value=String(index);
   $('method-description').textContent=current?`${current.nodes.length} nodes and ${current.edges.length} edges in this method.`:'Each method gets an independent control-flow graph.';
   $('node-detail').hidden=true;
@@ -107,93 +109,112 @@ function svgEl(tag,attrs={},parent){
   for(const [key,value] of Object.entries(attrs))el.setAttribute(key,String(value));
   if(parent)parent.appendChild(el);return el;
 }
-function layout(graph){
-  const depth=new Map([[graph.entry,0]]), queue=[graph.entry];
-  for(let i=0;i<queue.length;i++){
-    const n=queue[i];
-    for(const edge of graph.edges){
-      if(edge.from===n&&!depth.has(edge.to)){depth.set(edge.to,depth.get(n)+1);queue.push(edge.to);}
-    }
-  }
-  if(depth.has(graph.exit))depth.set(graph.exit,Math.max(...depth.values())+1);
-  const levels=new Map();
-  for(const node of graph.nodes){const d=depth.get(node.id)??0;if(!levels.has(d))levels.set(d,[]);levels.get(d).push(node.id);}
-  // Place neighboring branches near their known predecessors, preserving a stable order.
-  const maxDepth=Math.max(...levels.keys(),0);
-  const positions=new Map(),W=182,H=57,SPACING=223,ROW=117;
-  const count=Math.max(...[...levels.values()].map(l=>l.length),1);
-  const width=Math.max(830,count*SPACING+160),height=Math.max(340,(maxDepth+1)*ROW+110);
-  for(const [d,nodes] of [...levels.entries()].sort((a,b)=>a[0]-b[0])){
-    nodes.sort((a,b)=>{
-      const p=n=>graph.edges.filter(e=>e.to===n&&positions.has(e.from)).map(e=>positions.get(e.from).x);
-      const pa=p(a),pb=p(b);
-      const ax=pa.length?pa.reduce((x,y)=>x+y,0)/pa.length:0;
-      const bx=pb.length?pb.reduce((x,y)=>x+y,0)/pb.length:0;
-      return ax-bx || parseInt(a.slice(1))-parseInt(b.slice(1));
-    });
-    const start=(width-(nodes.length-1)*SPACING)/2;
-    nodes.forEach((id,i)=>positions.set(id,{x:start+i*SPACING,y:53+d*ROW,w:W,h:H}));
-  }
-  return {positions,width,height};
-}
 function labelLines(input){
   const s=String(input).replace(/\s+/g,' ').trim();
-  if(s.length<=26)return [s];
-  const idx=s.lastIndexOf(' ',26);
-  const end=idx>10?idx:26;
-  const first=s.slice(0,end);
-  let second=s.slice(end).trim();
-  if(second.length>29)second=second.slice(0,28)+'…';
-  return [first,second];
+  if(s.length<=32)return [s];
+  const index=s.lastIndexOf(' ',32),end=index>10?index:32;
+  const rest=s.slice(end).trim();
+  return [s.slice(0,end),rest.length>34?rest.slice(0,33)+'\u2026':rest];
 }
-function drawGraph(){
-  const svg=$('graph');svg.replaceChildren();$('zoom-display').textContent=Math.round(zoom*100)+'%';
-  if(!current){svg.setAttribute('width',700);svg.setAttribute('height',380);const text=svgEl('text',{x:350,y:195,'text-anchor':'middle',fill:'#949bb1','font-size':13},svg);text.textContent='Paste Java source and click Analyze source';return;}
-  const {positions,width,height}=layout(current);drawPositions=positions;
-  svg.setAttribute('width',Math.round(width*zoom));svg.setAttribute('height',Math.round(height*zoom));svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+async function drawGraph(){
+  const sequence=++drawSequence,view=graphView,svg=$('graph');
+  $('zoom-display').textContent=Math.round(zoom*100)+'%';
+  if(!view){svg.replaceChildren();return;}
+  $('graph-status').textContent='Arranging graph...';
+  let layout;
+  try{layout=await view.getLayout();}
+  catch(error){
+    if(sequence!==drawSequence)return;
+    svg.replaceChildren();$('graph-status').textContent='Could not arrange graph. Try analyzing again.';
+    toast('Graph layout failed: '+error.message);return;
+  }
+  if(sequence!==drawSequence||view!==graphView)return;
+  svg.replaceChildren();
+  svg.setAttribute('width',Math.round(layout.width*zoom));svg.setAttribute('height',Math.round(layout.height*zoom));
+  svg.setAttribute('viewBox',`0 0 ${layout.width} ${layout.height}`);
+  $('graph-subtitle').textContent=`${layout.nodes.length} visible blocks \u00b7 ${current.nodes.length} statement nodes`;
+  $('graph-status').textContent='';
   const defs=svgEl('defs',{},svg);
-  for(const [id,color] of [['arrow','#bdc5d5'],['arrow-on','#e8a143']]){
-    const marker=svgEl('marker',{id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:6,markerHeight:6,orient:'auto-start-reverse'},defs);
+  for(const [id,color] of [['arrow','#8e9bb1'],['arrow-on','#d38b24']]){
+    const marker=svgEl('marker',{id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);
     svgEl('path',{d:'M0,0 L10,5 L0,10 Z',fill:color},marker);
   }
   const selectedEdges=new Set(),selectedNodes=new Set(highlighted);
   for(let i=0;i<highlighted.length-1;i++)selectedEdges.add(highlighted[i]+'_'+highlighted[i+1]);
-  const edgeG=svgEl('g',{},svg);
-  current.edges.forEach((edge,index)=>{
-    const a=positions.get(edge.from),b=positions.get(edge.to);if(!a||!b)return;
-    const isOn=selectedEdges.has(edge.from+'_'+edge.to);let d,mx,my;
-    if(b.y<=a.y){
-      const right=Math.max(a.x,b.x)+a.w/2+42+(index%4)*14;
-      d=`M ${a.x+a.w/2} ${a.y} C ${right} ${a.y-18}, ${right} ${b.y-18}, ${b.x+b.w/2+2} ${b.y}`;
-      mx=right-5;my=(a.y+b.y)/2-10;
-    }else{
-      const sy=a.y+a.h/2, ey=b.y-b.h/2;
-      d=`M ${a.x} ${sy} C ${a.x} ${sy+(ey-sy)*.48}, ${b.x} ${ey-(ey-sy)*.48}, ${b.x} ${ey-2}`;
-      mx=(a.x+b.x)/2;my=(sy+ey)/2-8;
+  const edgeG=svgEl('g',{},svg),labels=[];
+  for(const edge of layout.edges){
+    const route=layout.routes.get(edge.id),isOn=selectedEdges.has(edge.key);
+    for(const section of route.sections||[]){
+      const points=[section.startPoint,...section.bendPoints||[],section.endPoint];
+      const d=points.map((p,i)=>`${i?'L':'M'} ${p.x} ${p.y}`).join(' ');
+      svgEl('path',{d,class:'graph-edge-halo','aria-hidden':'true'},edgeG);
+      const el=svgEl('path',{d,class:'graph-edge'+(isOn?' selected':''),'data-edge-id':edge.id,'data-from':edge.from,'data-to':edge.to,'marker-end':isOn?'url(#arrow-on)':'url(#arrow)'},edgeG);
+      svgEl('title',{},el).textContent=`${edge.from} \u2192 ${edge.to}${edge.label?' \u00b7 '+edge.label:''}`;
     }
-    svgEl('path',{d,class:'graph-edge'+(isOn?' selected':''),'marker-end':isOn?'url(#arrow-on)':'url(#arrow)'},edgeG);
-    if(edge.label){const t=svgEl('text',{x:mx,y:my,class:'graph-edge-label','text-anchor':'middle'},edgeG);t.textContent=edge.label.length>23?edge.label.slice(0,22)+'…':edge.label;}
-  });
+    for(const label of route.labels||[])labels.push({...label,selected:isOn});
+  }
   const nodeG=svgEl('g',{},svg);
-  for(const node of current.nodes){
-    const p=positions.get(node.id);if(!p)continue;
-    const isOn=selectedNodes.has(node.id),kind=node.type;
+  for(const node of layout.nodes){
+    const p=layout.positions.get(node.id),grouped=node.type==='block';
+    const selected=node.members.filter(n=>selectedNodes.has(n.id));
+    const isOn=selected.length>0,partial=isOn&&selected.length<node.members.length;
+    const kind=node.type;
     const bg=kind==='entry'||kind==='exit'?'#eafaf3':kind==='decision'?'#fff9ec':kind==='return'?'#fceef1':'#f3efff';
     const stroke=kind==='entry'||kind==='exit'?'#83c8ad':kind==='decision'?'#e8c28d':kind==='return'?'#efb8c6':'#c7b8f9';
-    const g=svgEl('g',{class:'graph-node'+(isOn?' selected':''),tabindex:0,role:'button','aria-label':node.id+' '+node.label},nodeG);
-    svgEl('rect',{x:p.x-p.w/2,y:p.y-p.h/2,width:p.w,height:p.h,rx:10,fill:bg,stroke:isOn?'#e4a044':stroke},g);
-    const id=svgEl('text',{x:p.x-p.w/2+10,y:p.y-p.h/2+14,class:'graph-node-id'},g);id.textContent=node.id;
-    const lines=labelLines(node.label);
-    const y=lines.length===1?p.y+10:p.y+1;
-    lines.forEach((line,i)=>{const t=svgEl('text',{x:p.x,y:y+i*15,class:'graph-node-label','text-anchor':'middle'},g);t.textContent=line;});
-    const title=svgEl('title',{},g);title.textContent=node.id+' · '+node.label+(node.line?' · line '+node.line:'');
-    g.addEventListener('click',()=>showNode(node));g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showNode(node);}});
+    const description=grouped?`${node.members.length} statements. ${node.members.map(n=>n.id+' '+n.label).join('; ')}. Click for details or expand.`:node.members[0].id+' '+node.members[0].label;
+    const g=svgEl('g',{class:'graph-node'+(isOn?' selected':'')+(partial?' partial':''),tabindex:0,role:'button','aria-label':description,'data-node-id':node.id,'aria-controls':'node-detail'},nodeG);
+    svgEl('rect',{x:p.x,y:p.y,width:p.width,height:p.height,rx:10,fill:bg,stroke:isOn?'#d38b24':stroke},g);
+    if(grouped){
+      const title=svgEl('text',{x:p.x+12,y:p.y+21,class:'graph-block-heading'},g);
+      title.textContent=`${node.members.length} statements${isOn?' \u00b7 '+selected.length+' highlighted':''}`;
+      svgEl('text',{x:p.x+p.width-16,y:p.y+21,class:'graph-expand-icon','text-anchor':'end'},g).textContent='\u229e';
+      node.members.forEach((member,i)=>{
+        const y=p.y+45+i*23;
+        if(selectedNodes.has(member.id))svgEl('rect',{x:p.x+5,y:y-14,width:p.width-10,height:21,rx:4,fill:'#ffdfad',stroke:'none',class:'graph-statement-highlight'},g);
+        svgEl('text',{x:p.x+12,y,class:'graph-node-id'},g).textContent=member.id;
+        svgEl('text',{x:p.x+58,y,class:'graph-statement'},g).textContent=FlowGraphView.statement(member.label);
+      });
+    }else{
+      svgEl('text',{x:p.x+12,y:p.y+17,class:'graph-node-id'},g).textContent=node.id;
+      const lines=labelLines(node.members[0].label),start=p.y+(lines.length===1?47:39);
+      lines.forEach((line,i)=>{svgEl('text',{x:p.x+p.width/2,y:start+i*16,class:'graph-node-label','text-anchor':'middle'},g).textContent=line;});
+    }
+    svgEl('title',{},g).textContent=description;
+    const activate=()=>grouped?showBlock(node):showNode(node.members[0]);
+    g.addEventListener('click',activate);
+    g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate();}});
   }
+  // Label positions are supplied to the router, with a backing plate for legibility.
+  const labelG=svgEl('g',{'pointer-events':'none'},svg);
+  for(const label of labels){
+    svgEl('rect',{x:label.x,y:label.y,width:label.width,height:label.height,rx:5,class:'graph-label-background'},labelG);
+    svgEl('text',{x:label.x+label.width/2,y:label.y+15,class:'graph-edge-label'+(label.selected?' selected':''),'text-anchor':'middle'},labelG).textContent=label.text;
+  }
+}
+function showBlock(block){
+  const detail=$('node-detail');detail.hidden=false;
+  detail.innerHTML=`<div class="block-detail-heading"><strong>${block.members.length} straight-line statements</strong><button class="outlined-btn" id="toggle-block">Expand block</button></div><p class="block-detail-hint">Coverage and traces use the original node IDs below.</p><div class="block-statements">${block.members.map(n=>`<button class="block-statement" data-member="${escapeHTML(n.id)}"><strong>${escapeHTML(n.id)}</strong><span>Line ${n.line}</span><code>${escapeHTML(n.label)}</code></button>`).join('')}</div>`;
+  $('toggle-block').addEventListener('click',()=>toggleBlock(block.id));
+  detail.querySelectorAll('[data-member]').forEach(button=>button.addEventListener('click',()=>showNode(current.nodes.find(n=>n.id===button.dataset.member))));
+}
+async function toggleBlock(id){
+  const view=graphView;view.toggleBlock(id);$('node-detail').hidden=true;
+  await drawGraph();
+  if(view!==graphView)return;
+  const block=view.blocks.find(b=>b.id===id);
+  const target=view.expanded.has(id)?block.members[0].id:id;
+  document.querySelector(`[data-node-id="${target}"]`)?.focus({preventScroll:true});
 }
 function showNode(node){
   selectedNode=node;
   const d=$('node-detail');d.hidden=false;
   d.innerHTML=`<strong>${escapeHTML(node.id)}</strong> <span>· ${escapeHTML(node.type)}${node.line?' · source line '+node.line:''}</span> &nbsp; <code>${escapeHTML(node.label)}</code>`;
+  const block=graphView.blockByMember.get(node.id);
+  if($('group-statements').checked&&block?.members.length>1){
+    const button=document.createElement('button');button.className='outlined-btn';
+    button.textContent=graphView.expanded.has(block.id)?'Collapse block':'Expand block';
+    button.addEventListener('click',()=>toggleBlock(block.id));d.append(' ',button);
+  }
   if(activeTab!=='graph')switchTab('graph');
 }
 function exportReport(){
@@ -214,8 +235,15 @@ function exportReport(){
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   toast('Coverage report exported as JSON.');
 }
-function fitView(){if(!current)return;const dimensions=layout(current);const c=$('graph-scroll');zoom=Math.max(.25,Math.min(1,(c.clientWidth-22)/dimensions.width,(c.clientHeight-25)/dimensions.height));drawGraph();c.scrollTo(0,0);}
-function updateZoom(next){zoom=Math.max(.25,Math.min(2,Math.round(next*100)/100));drawGraph();}
+async function fitView(){
+  const view=graphView;if(!view)return;
+  try{
+    const dimensions=await view.getLayout();if(view!==graphView)return;
+    const c=$('graph-scroll');zoom=Math.max(.1,Math.min(1,(c.clientWidth-22)/dimensions.width,(c.clientHeight-25)/dimensions.height));
+    await drawGraph();if(view===graphView)c.scrollTo(0,0);
+  }catch(error){toast('Could not fit graph: '+error.message);}
+}
+function updateZoom(next){zoom=Math.max(.1,Math.min(2,Math.round(next*100)/100));drawGraph();}
 function requirementList(){
   const selectedType=$('type-filter').value;
   $('type-summary').querySelectorAll('[data-coverage-type]').forEach(button=>{
@@ -306,6 +334,10 @@ $('zoom-in').addEventListener('click',()=>updateZoom(zoom+.15));
 $('zoom-out').addEventListener('click',()=>updateZoom(zoom-.15));
 $('zoom-reset').addEventListener('click',()=>updateZoom(1));
 $('fit-btn').addEventListener('click',fitView);
+$('group-statements').addEventListener('change',()=>{
+  if(!graphView)return;
+  graphView.setGrouping($('group-statements').checked);$('node-detail').hidden=true;drawGraph();
+});
 $('export-btn').addEventListener('click',exportReport);
 $('type-summary').addEventListener('click',event=>{
   const button=event.target.closest('[data-coverage-type]');

@@ -47,7 +47,7 @@ The main launch script recompiles `src/*.java` into `build/`, then launches a se
 
 1. On launch, the sample Java source is preloaded and analyzed automatically.
 2. Select either `Example.categorize(int)` or `Example.countdown(int)` in the sidebar.
-3. Open **Flow graph** to inspect each entry/exit, branch, action, and labeled transition. Click any node to see its description and source line.
+3. Open **Flow graph** to inspect each entry/exit, branch, action, and labeled transition. Straight-line statements are grouped visually by default. Click a block for its original node IDs and source lines, then use **Expand block** to inspect individual nodes. Turn off **Group straight-line statements** to show every statement separately.
 4. Open **Requirements** to view node, edge, edge-pair, and prime-path requirements. Filter by coverage type. Click a requirement path to highlight a suggested complete walk on the graph.
 5. Click **Simulate** to add that *hypothetical* walk as an example path. It contributes to the trace-coverage calculation, but **does not constitute evidence that a real test executed it**.
 6. Open **Test coverage** to enter actual recorded node traces (e.g. `N13 N9 N10 N0` on the included `categorize` sample), with spaces, commas or arrow characters between IDs. Only ENTRY-to-EXIT walks whose consecutive node pairs are CFG edges will be accepted.
@@ -109,27 +109,33 @@ The JSON snippet above is **illustrative and abridged**, not a complete API resp
 
 ```text
 ECE382C_FinalProject/
-├── README.md
-├── .gitignore
-├── .github/workflows/java-tests.yml
-├── src/
-│   ├── Analyzer.java      Java AST → CFG construction
-│   ├── Graph.java         Node/edge graph representation
-│   ├── PathAnalysis.java  Structural requirements and paths
-│   ├── Json.java          Minimal JSON serializer
-│   ├── Server.java        Local HTTP server and REST endpoint
-│   └── SelfTest.java      Algorithm regression suite
-├── web/
-│   ├── index.html         Dashboard markup
-│   ├── styles.css         Responsive app styles
-│   └── app.js             SVG graph, coverage, filters, and forms
-├── examples/Example.java
-├── scripts/run.sh
-├── scripts/run.bat
-└── scripts/test.sh
+  README.md
+  src/
+    Analyzer.java          Java AST to CFG construction
+    Graph.java             Node/edge graph representation
+    PathAnalysis.java      Structural requirements and paths
+    Json.java              Minimal JSON serializer
+    Server.java            Local HTTP server and REST endpoint
+    SelfTest.java          Algorithm regression suite
+    PrimePathComparison.java  Original enumerator, comparisons, benchmark
+  web/
+    index.html             Dashboard markup
+    styles.css             Responsive app styles
+    app.js                 SVG rendering, coverage, filters, and forms
+    graph-view.js          Display grouping and cached routed layouts
+    graph-view-tests.html  Browser geometry and interaction checks
+    vendor/elkjs/          Local layout engine, license, package provenance
+  examples/Example.java
+  scripts/run.sh
+  scripts/run.bat
+  scripts/test.sh
 ```
 
-The original proposal mentioned **JavaParser** and a library such as **JGraphT**. This implementation uses the **JDK Compiler Tree API** (`com.sun.source.tree`, `JavacTask`) as an equivalent, real Java syntax parser. CFG and graph algorithms are implemented in the repository so the demo is dependency-free.
+The original proposal mentioned **JavaParser** and a library such as **JGraphT**. This implementation uses the **JDK Compiler Tree API** (`com.sun.source.tree`, `JavacTask`) as an equivalent, real Java syntax parser. Parsing, CFG construction, and coverage algorithms use only the JDK. The browser bundles ELK.js 0.12.2 locally for layered node placement and orthogonal edge routing. No package installation, CDN, or network service is needed at runtime. Its license and source/package details are in `web/vendor/elkjs/LICENSE.md` and `web/vendor/elkjs/NOTICE.txt`.
+
+Graph layout separates forward flow from DFS feedback edges so loop bodies stay below their headers and loop returns use side attachment points. Distinct edge ports and spacing reduce overlapping routes; labels have reserved space and white backgrounds. Layout results are cached across zoom, trace highlighting, and tab changes. Complex graphs may still contain edge crossings.
+
+Statement grouping is a display projection only: the original nodes, edges, requirement IDs, traces, coverage percentages, and JSON exports remain statement-level. Groups follow single-successor/single-predecessor chains of ordinary actions, leaving decisions, loop headers, jumps, ENTRY, and EXIT separate. Group details expose every original statement; highlights distinguish selected statements within a group.
 
 ## Scope and important limitations
 
@@ -172,7 +178,9 @@ A local Java 27 run produced the following results. Each case receives 30 warm-u
 
 Stored-path counts measure retained completed node sequences, not peak heap usage. Both algorithms also retain DFS working state. Enumeration remains exponential in the worst case, and the original limits remain in place. The original implementation is retained in `PrimePathComparison` for validation and benchmarking only; production analysis uses the new enumerator.
 
-UI interaction checks were performed in a Chromium browser for method switching, CFG rendering, requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
+Open **http://localhost:8080/graph-view-tests.html** while the server is running to run browser regression checks. These verify that routed edge segments avoid nodes, edge segments do not overlap in the fixtures, labels stay clear of nodes, forward flow remains downward, grouping preserves the original graph and coverage, and expansion/collapse, partial highlighting, cached zoom, fit, rapid method switching, and mobile controls work. Fixtures include branches, nested loops, switches, early returns, self-loops, and methods without reachable exits.
+
+UI interaction checks were also performed in a Chromium browser for requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
 
 ## Collaboration
 

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>FlowScope graph view checks</title>
+<style>body{font:14px system-ui;margin:24px}pre{white-space:pre-wrap}iframe{width:1280px;height:900px;border:1px solid #ddd} .pass{color:#176544}.fail{color:#b22}</style>
+<h1>Graph layout and grouping checks</h1><pre id="results">Running...</pre>
+<iframe id="app" src="/" title="Application under test"></iframe>
+<script src="/vendor/elkjs/elk.bundled.js"></script><script src="/graph-view.js"></script>
+<script>
+'use strict';
+const results=[];
+function check(value,message){if(!value)throw new Error(message);}
+function overlap(a,b){return a.x<b.x+b.width-.01&&a.x+a.width>b.x+.01&&a.y<b.y+b.height-.01&&a.y+a.height>b.y+.01;}
+function intersects(a,b,r){
+  const left=r.x+.1,right=r.x+r.width-.1,top=r.y+.1,bottom=r.y+r.height-.1;
+  if(Math.abs(a.x-b.x)<.01)return a.x>left&&a.x<right&&Math.max(a.y,b.y)>top&&Math.min(a.y,b.y)<bottom;
+  if(Math.abs(a.y-b.y)<.01)return a.y>top&&a.y<bottom&&Math.max(a.x,b.x)>left&&Math.min(a.x,b.x)<right;
+  throw new Error('Non-orthogonal edge');
+}
+function geometry(layout,name){
+  const nodes=[...layout.positions.values()];
+  for(let i=0;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++)check(!overlap(nodes[i],nodes[j]),name+': overlapping nodes');
+  const segments=[];
+  for(const edge of layout.edges){
+    if(!edge.feedback)check(layout.positions.get(edge.source).y<layout.positions.get(edge.target).y,name+': forward edge points upward');
+    const route=layout.routes.get(edge.id);check(route.sections?.length,name+': missing route '+edge.id);
+    for(const section of route.sections){
+      const points=[section.startPoint,...section.bendPoints||[],section.endPoint];
+      for(let i=1;i<points.length;i++)segments.push({edge:edge.id,a:points[i-1],b:points[i]});
+      for(let i=1;i<points.length;i++)for(const node of nodes){
+        // Only the attachment segment may touch its endpoint node.
+        if(i===1&&node.id===edge.source||i===points.length-1&&node.id===edge.target)continue;
+        check(!intersects(points[i-1],points[i],node),`${name}: ${edge.from}->${edge.to} crosses ${node.id}`);
+      }
+    }
+    for(const label of route.labels||[])for(const node of nodes)check(!overlap(label,node),name+': label overlaps node');
+  }
+  for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){
+    const a=segments[i],b=segments[j];if(a.edge===b.edge)continue;
+    const vertical=Math.abs(a.a.x-a.b.x)<.01&&Math.abs(b.a.x-b.b.x)<.01&&Math.abs(a.a.x-b.a.x)<.01;
+    const horizontal=Math.abs(a.a.y-a.b.y)<.01&&Math.abs(b.a.y-b.b.y)<.01&&Math.abs(a.a.y-b.a.y)<.01;
+    if(vertical||horizontal){
+      const axis=vertical?'y':'x';
+      const length=Math.min(Math.max(a.a[axis],a.b[axis]),Math.max(b.a[axis],b.b[axis]))-Math.max(Math.min(a.a[axis],a.b[axis]),Math.min(b.a[axis],b.b[axis]));
+      check(length<.1,name+': overlapping edge segments '+a.edge+' and '+b.edge);
+    }
+  }
+}
+async function analyze(source){
+  const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'text/plain'},body:source});
+  const data=await response.json();check(response.ok,data.error);return data.methods;
+}
+function synthetic(edges,count){
+  return {entry:'N0',exit:'N'+(count-1),nodes:Array.from({length:count},(_,i)=>({id:'N'+i,label:'x'+i+'++;',type:i===0?'entry':i===count-1?'exit':'action',line:i+1})),edges:edges.map(([from,to,label=''])=>({from:'N'+from,to:'N'+to,label}))};
+}
+async function run(){
+  const fixtures=[
+    ['linear','class A {int f(int x){int a=0; int b=1; a+=x; b+=a; a++; b++; return a+b;}}'],
+    ['branch merge','class A {int f(int x){int a=0;if(x>0){a++;a+=2;}else{a--;a-=2;}a*=2;a++;return a;}}'],
+    ['nested loops','class A {int f(int n){int a=0;while(n>0){for(int i=0;i<n;i++){if(i==2)continue;a++;if(a>10)break;}n--;}return a;}}'],
+    ['switch','class A {int f(int x){int a=0;switch(x){case 0:a++;a+=2;break;case 1:a--;default:a+=3;}a++;return a;}}'],
+    ['early returns','class A {int f(int x){if(x<0)return -1;int a=x;a++;if(a>5)return a;a*=2;return a;}}'],
+    ['do while','class A {void f(int x){do{x--;x-=2;}while(x>0);}}'],
+    ['infinite loop','class A {void f(){for(;;){}}}'],
+    ['long statement','class A {int f(int x){int a=123456789;String exceptionallyLongVariableName="a long description to check grouping label sizes";a+=x;return a;}}']
+  ];
+  for(const [name,source] of fixtures)for(const graph of await analyze(source)){
+    const original=JSON.stringify(graph),view=new FlowGraphView(graph);
+    const grouped=await view.getLayout();geometry(grouped,name+' grouped');
+    check(await view.getLayout()===grouped,name+': layout was not cached');
+    const ids=grouped.nodes.flatMap(n=>n.members.map(m=>m.id));
+    check(ids.length===graph.nodes.length&&new Set(ids).size===ids.length,name+': lost/duplicated statement');
+    for(const node of grouped.nodes)if(node.type==='block'){
+      check(node.members.every(m=>m.type==='action'&&!/^(break|continue|synchronized)\b/.test(m.label)),name+': grouped control flow');
+      for(let i=1;i<node.members.length;i++){
+        const before=node.members[i-1],after=node.members[i];
+        check(view.outgoing.get(before.id).length===1&&view.incoming.get(after.id).length===1,name+': grouped branch/merge');
+        check(view.outgoing.get(before.id)[0].to===after.id,name+': grouped unrelated statements');
+      }
+    }
+    if(name==='linear')check(grouped.nodes.some(n=>n.members.length===6),'Linear statements did not group');
+    for(const block of view.blocks.filter(b=>b.members.length>1))view.expanded.add(block.id);
+    view.cached=null;
+    const expanded=await view.getLayout();geometry(expanded,name+' expanded');
+    check(expanded.nodes.length===graph.nodes.length&&expanded.edges.length===graph.edges.length,name+': expansion lost graph elements');
+    view.setGrouping(false);geometry(await view.getLayout(),name+' ungrouped');
+    check(JSON.stringify(graph)===original,name+': mutated analysis');
+    results.push(name+': grouped/expanded/ungrouped routes avoid nodes and labels are clear');
+  }
+  for(const [name,graph] of [
+    ['self-loop',synthetic([[0,1],[1,1,'true'],[1,2,'false']],3)],
+    ['action cycle',synthetic([[0,1],[1,2],[2,3],[3,1],[3,4]],5)],
+    ['many returns',synthetic([[0,1],[1,2,'one'],[1,3,'two'],[1,4,'three'],[2,5],[3,5],[4,5]],6)]
+  ]){
+    const view=new FlowGraphView(graph);geometry(await view.getLayout(),name);view.setGrouping(false);geometry(await view.getLayout(),name+' ungrouped');results.push(name+': routing passed');
+  }
+  const frame=document.getElementById('app');
+  for(let i=0;i<200;i++){
+    if(frame.contentWindow.eval('typeof graphView!=="undefined"&&graphView!==null&&document.querySelector(".graph-node")!==null'))break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  const w=frame.contentWindow,d=w.document;
+  check(d.querySelector('.graph-node'),'App did not render');
+  geometry(await w.eval('graphView.getLayout()'),'categorize sample');
+  w.eval('selectMethod(1)');geometry(await w.eval('graphView.getLayout()'),'countdown sample');
+  w.eval('selectMethod(0);addTest("Layout regression",current.suggestions[current.requirements[0].id],"simulated")');
+  const original=w.eval('JSON.stringify({graph:current,summary:summary()})');
+  const cached=await w.eval('graphView.getLayout()');
+  w.eval('updateZoom(1.2)');check(await w.eval('graphView.getLayout()')===cached,'Zoom recomputed layout');
+  d.getElementById('group-statements').click();
+  await w.eval('graphView.getLayout()');
+  check(w.eval('JSON.stringify({graph:current,summary:summary()})')===original,'Grouping changed coverage');
+  d.getElementById('group-statements').click();await w.eval('graphView.getLayout()');
+  w.eval('selectMethod(1);selectMethod(0)');await w.eval('drawGraph()');
+  check(d.querySelectorAll('.graph-node').length===(await w.eval('graphView.getLayout()')).nodes.length,'Stale method layout rendered');
+  w.eval("highlighted=current.suggestions[current.requirements[0].id]; switchTab('graph')");await w.eval('drawGraph()');
+  check(d.querySelector('.graph-node.selected'),'Trace highlighting missing');
+  const grouped=(await w.eval('graphView.getLayout()')).nodes.find(n=>n.members.length>1);
+  check(grouped,'Expected sample statement group');
+  const beforeToggle=w.eval('JSON.stringify({graph:current,summary:summary()})');
+  d.querySelector('[data-node-id="'+grouped.id+'"]').dispatchEvent(new w.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+  check(d.getElementById('toggle-block'),'Group details missing');
+  d.getElementById('toggle-block').click();await w.eval('graphView.getLayout()');await w.eval('drawGraph()');
+  check(!d.querySelector('[data-node-id="'+grouped.id+'"]'),'Expand did not split block');
+  d.querySelector('[data-node-id="'+grouped.members[0].id+'"]').dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+  check(d.getElementById('node-detail').textContent.includes('Collapse block'),'Expanded node cannot collapse');
+  const collapse=[...d.getElementById('node-detail').querySelectorAll('button')].find(b=>b.textContent==='Collapse block');
+  collapse.click();await w.eval('graphView.getLayout()');await w.eval('drawGraph()');
+  check(d.querySelector('[data-node-id="'+grouped.id+'"]'),'Collapse did not restore block');
+  w.eval('highlighted=[graphView.blocks.find(b=>b.members.length>1).members[0].id]');await w.eval('drawGraph()');
+  check(d.querySelector('.graph-node.partial .graph-statement-highlight'),'Partial statement highlighting missing');
+  check(w.eval('JSON.stringify({graph:current,summary:summary()})')===beforeToggle,'Expansion changed coverage');
+  w.eval('highlighted=current.suggestions[current.requirements[0].id]');
+  check(w.eval('validTestPath(highlighted)')==='','Original node trace rejected');
+  await w.eval('fitView()');
+  check(Number(d.getElementById('graph').getAttribute('width'))<=d.getElementById('graph-scroll').clientWidth,'Fit view exceeds width');
+  results.push('App: grouping preserves nonzero coverage; expand/collapse and partial highlights work; original traces, cached zoom, fit and rapid method switching passed');
+  frame.style.width='375px';await new Promise(resolve=>setTimeout(resolve,100));
+  await w.eval('fitView()');
+  check(d.getElementById('group-statements').getBoundingClientRect().right<=375,'Mobile grouping control exceeds viewport');
+  check(Number(d.getElementById('graph').getAttribute('width'))<=d.getElementById('graph-scroll').clientWidth,'Mobile fit exceeds width');
+  results.push('Mobile: grouping controls and fit work at 375px');
+  return results;
+}
+window.graphViewChecks=run().then(lines=>{
+  document.getElementById('results').textContent=lines.join('\n')+'\nAll checks passed.';
+  document.getElementById('results').className='pass';return {passed:true,results:lines};
+}).catch(error=>{
+  document.getElementById('results').textContent=results.join('\n')+'\nFAILED: '+error.stack;
+  document.getElementById('results').className='fail';return {passed:false,results,error:error.stack};
+});
+</script></html>
