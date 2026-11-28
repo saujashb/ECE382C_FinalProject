@@ -77,6 +77,13 @@ class FlowGraphView {
     return {nodes,edges,owner};
   }
   static statement(label){const text=label.replace(/\s+/g,' ').trim();return text.length>56?text.slice(0,55)+'\u2026':text;}
+  static labelLines(label){
+    const text=String(label).replace(/\s+/g,' ').trim();
+    if(text.length<=32)return [text];
+    const index=text.lastIndexOf(' ',32),end=index>10?index:32;
+    const rest=text.slice(end).trim();
+    return [text.slice(0,end),rest.length>34?rest.slice(0,33)+'\u2026':rest];
+  }
   async getLayout(){
     if(!this.cached)this.cached=this.computeLayout().catch(error=>{this.cached=null;throw error;});
     return this.cached;
@@ -85,11 +92,19 @@ class FlowGraphView {
     const view=this.projection();
     const ctx=document.createElement('canvas').getContext('2d');ctx.font='11px monospace';
     const children=view.nodes.map(n=>{
-      const grouped=n.type==='block';
-      const textWidth=Math.max(...n.members.map(m=>ctx.measureText(FlowGraphView.statement(m.label)).width));
-      return {id:n.id,width:Math.max(220,Math.min(490,textWidth+(grouped?86:40))),height:grouped?42+n.members.length*23:76,
+      const grouped=n.type==='block',terminal=n.type==='entry'||n.type==='exit';
+      const lines=grouped?n.members.map(m=>FlowGraphView.statement(m.label)):FlowGraphView.labelLines(n.members[0].label);
+      ctx.font=grouped?'11px monospace':'11px sans-serif';
+      const textWidth=Math.max(...lines.map(text=>ctx.measureText(text).width));
+      // Reserve header space for the largest possible selected-statement count.
+      ctx.font='700 11px sans-serif';
+      const headerWidth=grouped?ctx.measureText(`${n.members.length} statements \u00b7 ${n.members.length} highlighted`).width+48:0;
+      const width=Math.ceil(Math.max(grouped?190:terminal?104:156,textWidth+(grouped?86:40),headerWidth));
+      const height=grouped?36+n.members.length*20:terminal?44:lines.length>1?64:54;
+      return {id:n.id,width,height,
         layoutOptions:{'elk.portConstraints':'FIXED_SIDE','elk.layered.layering.layerConstraint':n.type==='entry'?'FIRST':n.type==='exit'?'LAST':'NONE'},ports:[]};
     });
+    ctx.font='11px sans-serif';
     // Order the acyclic forward graph first so the layout engine reverses only
     // the actual DFS feedback edges, rather than lifting loop bodies above headers.
     const degree=new Map(view.nodes.map(n=>[n.id,0]));
@@ -110,15 +125,15 @@ class FlowGraphView {
       const sourcePort=edge.id+'_out',targetPort=edge.id+'_in';
       indexed.get(edge.source).ports.push({id:sourcePort,width:1,height:1,layoutOptions:{'elk.port.side':edge.feedback?'EAST':'SOUTH'}});
       indexed.get(edge.target).ports.push({id:targetPort,width:1,height:1,layoutOptions:{'elk.port.side':edge.feedback?'EAST':'NORTH'}});
-      return {id:edge.id,sources:[sourcePort],targets:[targetPort],layoutOptions:{'elk.layered.priority.direction':edge.feedback?'0':'100'},labels:edge.label?[{id:edge.id+'_label',text:edge.label,width:Math.ceil(ctx.measureText(edge.label).width)+20,height:22}]:[]};
+      return {id:edge.id,sources:[sourcePort],targets:[targetPort],layoutOptions:{'elk.layered.priority.direction':edge.feedback?'0':'100'},labels:edge.label?[{id:edge.id+'_label',text:edge.label,width:Math.ceil(ctx.measureText(edge.label).width)+14,height:20}]:[]};
     });
     FlowGraphView.engine??=new ELK();
     const result=await FlowGraphView.engine.layout({id:'root',layoutOptions:{
       'elk.algorithm':'layered','elk.direction':'DOWN','elk.edgeRouting':'ORTHOGONAL',
-      'elk.padding':'[top=32,left=32,bottom=32,right=32]',
-      'elk.spacing.nodeNode':'44','elk.spacing.edgeNode':'24','elk.spacing.edgeEdge':'16',
-      'elk.layered.spacing.nodeNodeBetweenLayers':'64','elk.layered.spacing.edgeNodeBetweenLayers':'24',
-      'elk.layered.spacing.edgeEdgeBetweenLayers':'16','elk.layered.feedbackEdges':'true',
+      'elk.padding':'[top=16,left=16,bottom=16,right=16]',
+      'elk.spacing.nodeNode':'24','elk.spacing.edgeNode':'12','elk.spacing.edgeEdge':'10',
+      'elk.layered.spacing.nodeNodeBetweenLayers':'32','elk.layered.spacing.edgeNodeBetweenLayers':'12',
+      'elk.layered.spacing.edgeEdgeBetweenLayers':'10','elk.layered.feedbackEdges':'true',
       'elk.layered.cycleBreaking.strategy':'MODEL_ORDER','elk.layered.mergeEdges':'false','elk.layered.considerModelOrder.strategy':'NODES_AND_EDGES',
       'elk.layered.nodePlacement.favorStraightEdges':'true','elk.randomSeed':'382'
     },children,edges});

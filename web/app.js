@@ -109,13 +109,6 @@ function svgEl(tag,attrs={},parent){
   for(const [key,value] of Object.entries(attrs))el.setAttribute(key,String(value));
   if(parent)parent.appendChild(el);return el;
 }
-function labelLines(input){
-  const s=String(input).replace(/\s+/g,' ').trim();
-  if(s.length<=32)return [s];
-  const index=s.lastIndexOf(' ',32),end=index>10?index:32;
-  const rest=s.slice(end).trim();
-  return [s.slice(0,end),rest.length>34?rest.slice(0,33)+'\u2026':rest];
-}
 async function drawGraph(){
   const sequence=++drawSequence,view=graphView,svg=$('graph');
   $('zoom-display').textContent=Math.round(zoom*100)+'%';
@@ -165,18 +158,18 @@ async function drawGraph(){
     const g=svgEl('g',{class:'graph-node'+(isOn?' selected':'')+(partial?' partial':''),tabindex:0,role:'button','aria-label':description,'data-node-id':node.id,'aria-controls':'node-detail'},nodeG);
     svgEl('rect',{x:p.x,y:p.y,width:p.width,height:p.height,rx:10,fill:bg,stroke:isOn?'#d38b24':stroke},g);
     if(grouped){
-      const title=svgEl('text',{x:p.x+12,y:p.y+21,class:'graph-block-heading'},g);
+      const title=svgEl('text',{x:p.x+12,y:p.y+19,class:'graph-block-heading'},g);
       title.textContent=`${node.members.length} statements${isOn?' \u00b7 '+selected.length+' highlighted':''}`;
-      svgEl('text',{x:p.x+p.width-16,y:p.y+21,class:'graph-expand-icon','text-anchor':'end'},g).textContent='\u229e';
+      svgEl('text',{x:p.x+p.width-12,y:p.y+19,class:'graph-expand-icon','text-anchor':'end'},g).textContent='\u229e';
       node.members.forEach((member,i)=>{
-        const y=p.y+45+i*23;
-        if(selectedNodes.has(member.id))svgEl('rect',{x:p.x+5,y:y-14,width:p.width-10,height:21,rx:4,fill:'#ffdfad',stroke:'none',class:'graph-statement-highlight'},g);
+        const y=p.y+39+i*20;
+        if(selectedNodes.has(member.id))svgEl('rect',{x:p.x+5,y:y-14,width:p.width-10,height:19,rx:4,fill:'#ffdfad',stroke:'none',class:'graph-statement-highlight'},g);
         svgEl('text',{x:p.x+12,y,class:'graph-node-id'},g).textContent=member.id;
         svgEl('text',{x:p.x+58,y,class:'graph-statement'},g).textContent=FlowGraphView.statement(member.label);
       });
     }else{
       svgEl('text',{x:p.x+12,y:p.y+17,class:'graph-node-id'},g).textContent=node.id;
-      const lines=labelLines(node.members[0].label),start=p.y+(lines.length===1?47:39);
+      const lines=FlowGraphView.labelLines(node.members[0].label),start=p.y+(p.height+18)/2+(lines.length===1?4:-4);
       lines.forEach((line,i)=>{svgEl('text',{x:p.x+p.width/2,y:start+i*16,class:'graph-node-label','text-anchor':'middle'},g).textContent=line;});
     }
     svgEl('title',{},g).textContent=description;
