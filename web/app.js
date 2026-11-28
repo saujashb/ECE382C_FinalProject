@@ -217,6 +217,10 @@ function exportReport(){
 function fitView(){if(!current)return;const dimensions=layout(current);const c=$('graph-scroll');zoom=Math.max(.25,Math.min(1,(c.clientWidth-22)/dimensions.width,(c.clientHeight-25)/dimensions.height));drawGraph();c.scrollTo(0,0);}
 function updateZoom(next){zoom=Math.max(.25,Math.min(2,Math.round(next*100)/100));drawGraph();}
 function requirementList(){
+  const selectedType=$('type-filter').value;
+  $('type-summary').querySelectorAll('[data-coverage-type]').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.coverageType===selectedType));
+  });
   if(!current){$('requirement-list').innerHTML='<div class="empty-list">Analyze source to see requirements.</div>';return;}
   const filter=$('type-filter').value, q=$('req-search').value.trim().toLowerCase();
   const visible=current.requirements.filter(r=>(filter==='all'||r.type===filter)&&(r.id.toLowerCase().includes(q)||r.path.join(' ').toLowerCase().includes(q)));
@@ -245,7 +249,7 @@ function renderRequirements(){
   const s=summary();
   $('type-summary').innerHTML=TYPES.map(type=>{
     const ct=s.totals[type],pct=ct.total?ct.covered/ct.total*100:0;
-    return `<div class="type-chip"><strong>${ct.covered}<small> / ${ct.total}</small></strong><small>${LABELS[type]} coverage</small><div class="bar"><span style="width:${pct}%"></span></div></div>`;
+    return `<button type="button" class="type-chip" data-coverage-type="${type}" aria-pressed="false" aria-controls="requirement-list" aria-label="Show ${LABELS[type].toLowerCase()} coverage requirements"><strong>${ct.covered}<small> / ${ct.total}</small></strong><small>${LABELS[type]} coverage</small><span class="bar" aria-hidden="true"><span style="width:${pct}%"></span></span></button>`;
   }).join('');
   requirementList();
 }
@@ -274,7 +278,7 @@ function renderTests(){
   const counts=summary().totals;
   $('criterion-grid').innerHTML=TYPES.map(type=>{
     const ct=counts[type],pct=ct.total?Math.round(ct.covered/ct.total*100):0;
-    return `<div class="criterion"><div class="criterion-head"><span>${LABELS[type]}</span><span>${ct.covered}/${ct.total}</span></div><div class="criterion-percent">${pct}%</div><div class="bar"><span style="width:${pct}%"></span></div></div>`;
+    return `<div class="criterion"><div class="criterion-head">${LABELS[type]}</div><div class="criterion-percent"><span>${pct}%</span><span class="criterion-count" aria-label="${ct.covered} of ${ct.total} requirements covered">(${ct.covered}/${ct.total})</span></div><div class="bar"><span style="width:${pct}%"></span></div></div>`;
   }).join('');
   const list=$('test-list');list.replaceChildren();
   $('test-total-label').textContent=`${tests().length} saved`;
@@ -303,6 +307,14 @@ $('zoom-out').addEventListener('click',()=>updateZoom(zoom-.15));
 $('zoom-reset').addEventListener('click',()=>updateZoom(1));
 $('fit-btn').addEventListener('click',fitView);
 $('export-btn').addEventListener('click',exportReport);
+$('type-summary').addEventListener('click',event=>{
+  const button=event.target.closest('[data-coverage-type]');
+  if(!button)return;
+  $('type-filter').value=button.dataset.coverageType;
+  $('req-search').value='';
+  requirementList();
+  $('requirement-list').scrollTop=0;
+});
 $('type-filter').addEventListener('change',requirementList);
 $('req-search').addEventListener('input',requirementList);
 $('add-test').addEventListener('click',()=>{
