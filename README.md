@@ -77,7 +77,7 @@ For a CFG \(G=(V,E)\):
 - **Edge-pair coverage:** Every consecutive pair of edges \((u,v),(v,w)\) must be traversed consecutively, so the trace contains `[u, v, w]`.
 - **Prime-path coverage:** Enumerate every simple path that is not a **proper contiguous subpath** of any other simple path. Simple cycles may repeat only their starting vertex at the end. A trace satisfies a prime path if it contains the entire prime-path node sequence contiguously (**direct touring**).
 
-The analyzer enumerates all simple paths by bounded DFS, sorts by descending path length, then retains paths not contained in longer simple paths. It derives a recommended complete walk for each requirement by concatenating:
+The analyzer explores simple paths by bounded DFS, retaining only completed simple cycles and open paths that cannot extend at either end. A reverse adjacency map checks backward extension; forward extension is checked during traversal. This avoids storing every simple-path prefix and eliminates pairwise subpath filtering. Cycle rotations remain separate requirements, and final prime paths use the original descending-length/node-sequence order so requirement IDs remain stable. The 6,000-path limit counts every explored simple path and cycle, including discarded prefixes. It derives a recommended complete walk for each requirement by concatenating:
 
 `shortest(ENTRY, first_requirement_node) + requirement + shortest(last_requirement_node, EXIT)`
 
@@ -145,12 +145,32 @@ The original proposal mentioned **JavaParser** and a library such as **JGraphT**
 
 ## Verification
 
-The built-in regression suite tests if/else, for with break and continue, do/while, switch, multiple methods, parse errors, unsupported control flow, and all four coverage types. It also verifies that every offered suggestion is an ENTRY-to-EXIT walk that contains its claimed coverage requirement.
+The built-in regression suite tests if/else, for with break and continue, do/while, switch, multiple methods, parse errors, unsupported control flow, and all four coverage types. It also verifies that every offered suggestion is an ENTRY-to-EXIT walk that contains its claimed coverage requirement. It compares the new prime-path enumerator against the original enumerate-all/filter algorithm on every directed graph with up to four vertices (including self-loops and disconnected graphs), 1,000 larger seeded graphs, and Java control-flow examples. Successful results must match exactly, including ordering. Additional checks cover cycle rotations, backward extension, and the exploration/prime-path limits.
 
 ```bash
 javac -encoding UTF-8 -d build src/*.java
 java -ea -cp build SelfTest
 ```
+
+Run the optional enumeration benchmark from the project root after compilation:
+
+```bash
+java -Xms256m -Xmx256m -cp build PrimePathComparison
+```
+
+A local Java 27 run produced the following results. Each case receives 30 warm-up calls per algorithm; measurements alternate algorithm order and report the median of nine batches. These are standalone microbenchmark measurements, not end-to-end application latency or JMH results; timings depend on the machine, JVM, JIT compilation, and garbage collection.
+
+| Graph | Original ms | New ms | Speedup | Original stored paths | New stored paths |
+|---|---:|---:|---:|---:|---:|
+| `Example.categorize(int)` | 0.2861 | 0.0231 | 12.39x | 120 | 17 |
+| `Example.countdown(int)` | 0.2068 | 0.0177 | 11.72x | 113 | 16 |
+| Linear chain, 100 nodes | 16.0973 | 0.2252 | 71.49x | 5,050 | 1 |
+| Six sequential diamonds | 2.9189 | 0.0626 | 46.64x | 967 | 64 |
+| Eight sequential diamonds | 39.7671 | 0.2866 | 138.73x | 4,025 | 256 |
+| Cycle, 20 nodes | 0.5837 | 0.0538 | 10.86x | 420 | 20 |
+| Complete directed graph, 5 nodes, with self-loops | 4.9763 | 0.2287 | 21.75x | 650 | 325 |
+
+Stored-path counts measure retained completed node sequences, not peak heap usage. Both algorithms also retain DFS working state. Enumeration remains exponential in the worst case, and the original limits remain in place. The original implementation is retained in `PrimePathComparison` for validation and benchmarking only; production analysis uses the new enumerator.
 
 UI interaction checks were performed in a Chromium browser for method switching, CFG rendering, requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
 

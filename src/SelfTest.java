@@ -5,6 +5,7 @@ public class SelfTest {
     private static int tests=0;
     public static void main(String[] args) {
         basicIf(); loops(); switchCase(); unsupported(); syntaxError(); methodSelection(); coverage();
+        tests+=PrimePathComparison.checkCorrectness();
         System.out.println("All "+tests+" regression tests passed.");
     }
     private static void check(boolean actual,String description) {
