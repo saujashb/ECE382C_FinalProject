@@ -1,0 +1,5 @@
+ELK.js 0.12.2
+Source: https://github.com/kieler/elkjs
+Package: https://registry.npmjs.org/elkjs/-/elkjs-0.12.2.tgz
+Integrity: sha512-YC42gyUwsOeKWB/EVTr1abEnNhDEoz+qeLshCBufNW0qrJPcxk+/s1lih4Sbke4BOgjficJGvJ2D9jL/QTC/ew==
+Locally bundled for offline layout; see LICENSE.md for license terms.

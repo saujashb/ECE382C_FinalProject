@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>FlowScope incremental coverage checks</title>
+<style>body{font:14px system-ui;margin:24px}pre{white-space:pre-wrap}.pass{color:#176544}.fail{color:#b22}iframe{width:1280px;height:900px;border:1px solid #ddd}</style>
+<h1>Incremental coverage checks</h1><pre id="results">Running...</pre>
+<iframe id="app" src="/" title="Application under test"></iframe>
+<script src="/coverage.js"></script>
+<script>
+'use strict';
+const results=[];
+let checks=0;
+function check(value,message){checks++;if(!value)throw new Error(message);}
+// Independent reference using the previous full-recalculation behavior.
+function contains(path,sub){
+  for(let i=0;i<=path.length-sub.length;i++)if(sub.every((id,j)=>path[i+j]===id))return true;
+  return false;
+}
+function reference(requirements,traces){
+  const covered=new Set(),totals=Object.fromEntries(['node','edge','edge-pair','prime'].map(t=>[t,{covered:0,total:0}]));
+  const counts=new Map();
+  for(const r of requirements){
+    totals[r.type].total++;
+    const count=traces.filter(t=>contains(t.path,r.path)).length;
+    if(count){counts.set(r.id,count);covered.add(r.id);totals[r.type].covered++;}
+  }
+  return {covered,totals,counts};
+}
+function assertEqual(cache,requirements,traces,message){
+  const expected=reference(requirements,traces),actual=cache.summary;
+  check(JSON.stringify([...actual.covered].sort())===JSON.stringify([...expected.covered].sort()),message+': covered IDs');
+  check(JSON.stringify(actual.totals)===JSON.stringify(expected.totals),message+': criterion counts');
+  check(JSON.stringify([...cache.counts].sort())===JSON.stringify([...expected.counts].sort()),message+': reference counts');
+  check(cache.traceCoverage.size===traces.length,message+': retained trace cache');
+}
+function exercise(requirements,paths,name){
+  let matches=0;
+  const cache=new TraceCoverage(requirements,(path,sub)=>{matches++;return contains(path,sub);});
+  let traces=[];
+  assertEqual(cache,requirements,traces,name+' initial');
+  for(const [index,path] of paths.entries()){
+    const trace={name:'Trace '+index,path,origin:index%2?'simulated':'observed'};
+    const before=matches;check(cache.add(trace),name+': add');traces.push(trace);
+    check(matches-before===requirements.length,name+': only the new trace is matched once');
+    assertEqual(cache,requirements,traces,name+' after add');
+    const reads=matches;for(let i=0;i<20;i++)void cache.summary;
+    check(matches===reads,name+': summary reads performed matching');
+    check(!cache.add(trace),name+': duplicate object added twice');
+    check(matches===reads,name+': duplicate rescanned');
+  }
+  // Remove in an order different from insertion, retaining shared requirements.
+  while(traces.length){
+    const index=Math.floor(traces.length/2),trace=traces[index],before=matches;
+    check(cache.remove(trace),name+': remove');traces.splice(index,1);
+    check(matches===before,name+': removal rematched paths');
+    assertEqual(cache,requirements,traces,name+' after removal');
+    check(!cache.remove(trace),name+': removed twice');
+  }
+  // Seeded mixed operations expose stale counts and clear/reset errors.
+  let state=382;
+  const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+  for(let step=0;step<300;step++){
+    const op=random();
+    if(op<.6){
+      const trace={name:'Random '+step,path:paths[Math.floor(random()*paths.length)]||[]};
+      cache.add(trace);traces.push(trace);
+    }else if(op<.9&&traces.length){const index=Math.floor(random()*traces.length);cache.remove(traces[index]);traces.splice(index,1);}
+    else{const before=matches;cache.clear();traces=[];check(matches===before,name+': clear rematched paths');}
+    assertEqual(cache,requirements,traces,name+' mixed step '+step);
+  }
+  cache.clear();cache.clear();assertEqual(cache,requirements,[],name+' repeated clear');
+  results.push(name+': adds, overlapping removals, repeated clear, and 300 seeded operations match full recalculation');
+}
+function normalized(value){return JSON.stringify({covered:[...value.covered].sort(),totals:value.totals});}
+async function run(){
+  const requirements=[
+    {id:'node_A',type:'node',path:['A']},{id:'node_B',type:'node',path:['B']},{id:'node_C',type:'node',path:['C']},
+    {id:'edge_AB',type:'edge',path:['A','B']},{id:'edge_BA',type:'edge',path:['B','A']},
+    {id:'pair_ABA',type:'edge-pair',path:['A','B','A']},
+    {id:'prime_cycle',type:'prime',path:['A','B','A']},{id:'prime_BC',type:'prime',path:['B','C']}
+  ];
+  exercise(requirements,[['A','B','A','B','A'],['A','B','A','B','A'],['A','B','C'],['C'],['B','A'],[]],'synthetic cycles and repeated traces');
+  exercise([], [[],['A']], 'empty requirement set');
+  // Requirements cannot be satisfied by joining fragments from different traces.
+  const boundary=[{id:'cross',type:'prime',path:['A','B','C']}],cache=new TraceCoverage(boundary);
+  cache.add({path:['A','B']});cache.add({path:['B','C']});check(cache.summary.covered.size===0,'Cross-trace matching');
+  const frame=document.getElementById('app');
+  for(let i=0;i<200;i++){
+    if(frame.contentWindow.eval('typeof current!=="undefined"&&current!==null'))break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  const w=frame.contentWindow,d=w.document;check(w.eval('current!==null'),'Application did not analyze sample');
+  const methods=w.eval('allMethods');
+  for(const method of methods){
+    const paths=Object.values(method.suggestions).slice(0,30);
+    check(paths.length>1,'Need sample traces');
+    exercise(method.requirements,paths,method.name);
+  }
+  const appReference=()=>{
+    const method=w.eval('current');return reference(method.requirements,w.eval('tests()'));
+  };
+  const assertApp=message=>check(normalized(w.eval('summary()'))===normalized(appReference()),message);
+  w.eval('selectMethod(0);clearTests()');
+  const paths=w.eval('Object.values(current.suggestions)');
+  w.eval('window.coverageTestPath='+JSON.stringify(paths[0]));
+  check(w.eval('addTest("First observed",coverageTestPath,"observed")'),'First UI trace');
+  check(w.eval('addTest("Same path simulated",coverageTestPath,"simulated")'),'Overlapping UI trace');
+  assertApp('UI add results');
+  check(!w.eval('addTest("First observed",coverageTestPath,"observed")'),'Duplicate UI trace accepted');
+  check(!w.eval('addTest("Invalid",["missing","node"])'),'Invalid trace accepted');
+  assertApp('Rejected additions changed cache');
+  check(w.eval('Object.isFrozen(tests()[0])&&Object.isFrozen(tests()[0].path)'),'Cached trace is mutable');
+  const first=normalized(w.eval('summary()'));
+  // Exercise the actual remove button, not just the cache API.
+  d.querySelector('.remove-test').click();
+  check(normalized(w.eval('summary()'))===first,'Removing an overlapping trace lost coverage');assertApp('UI remove results');
+  check(w.eval('tests()[0].origin')==='simulated','Trace origin changed');
+  const firstCache=w.eval('coverageFor()');
+  w.eval('selectMethod(1)');check(w.eval('summary().covered.size')===0,'Method cache leaked');
+  check(w.eval('addTest("Other method",Object.values(current.suggestions)[0])'),'Second method add');assertApp('Second method results');
+  w.eval('selectMethod(0)');check(w.eval('coverageFor()')===firstCache,'Switching method rebuilt cache');
+  check(normalized(w.eval('summary()'))===first,'Switching method lost coverage');
+  // Check export shape by intercepting the generated Blob, without downloading a file.
+  const exported=await w.eval(`(async()=>{
+    const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click;let blob;
+    URL.createObjectURL=value=>{blob=value;return 'blob:coverage-test';};HTMLAnchorElement.prototype.click=function(){};
+    try{exportReport();return JSON.parse(await blob.text());}
+    finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click;}
+  })()`);
+  check(exported.traces.length===1&&Object.keys(exported.traces[0]).sort().join(',')==='name,origin,path','Export leaked cache data');
+  check(exported.summary.covered===w.eval('summary().covered.size'),'Export summary mismatch');
+  for(const r of exported.requirements)check(r.covered===w.eval('summary().covered.has('+JSON.stringify(r.id)+')'),'Export requirement mismatch');
+  d.getElementById('clear-tests').click();check(w.eval('tests().length===0&&summary().covered.size===0'),'Clear button left coverage');assertApp('UI clear results');
+  w.eval('selectMethod(1)');check(w.eval('summary().covered.size')>0,'Clearing other method lost coverage');
+  await w.eval('analyze()');
+  check(w.eval('allMethods.every(m=>!testsByMethod[m.id])'),'Fresh analysis kept traces');
+  check(w.eval('coverageFor()!==null&&coverageFor().traceCoverage.size===0&&summary().covered.size===0'),'Fresh analysis kept cache');
+  w.eval('selectMethod(1)');check(w.eval('summary().covered.size===0'),'Fresh analysis kept second method cache');
+  results.push('UI: overlapping removal, invalid/duplicate rejection, method isolation, exports, clear, and fresh analysis passed');
+  return {passed:true,checks,results};
+}
+window.coverageChecks=run().then(value=>{
+  document.getElementById('results').textContent=results.join('\n')+'\nAll '+checks+' checks passed.';
+  document.getElementById('results').className='pass';return value;
+}).catch(error=>{
+  document.getElementById('results').textContent=results.join('\n')+'\nFAILED: '+error.stack;
+  document.getElementById('results').className='fail';return {passed:false,checks,results,error:error.stack};
+});
+</script></html>

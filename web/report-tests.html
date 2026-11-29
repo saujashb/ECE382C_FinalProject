@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>FlowScope report import checks</title>
+<style>body{font:14px system-ui;margin:24px}pre{white-space:pre-wrap}.pass{color:#176544}.fail{color:#b22}iframe{width:1280px;height:900px;border:1px solid #ddd}</style>
+<h1>Report import checks</h1><pre id="results">Running...</pre>
+<iframe id="app" src="/" title="Application under test"></iframe>
+<script>
+'use strict';
+let checks=0;
+const results=[];
+function check(value,message){checks++;if(!value)throw new Error(message);}
+const clone=value=>JSON.parse(JSON.stringify(value));
+async function run(){
+  const frame=document.getElementById('app');
+  for(let i=0;i<200;i++){
+    if(frame.contentWindow.eval('typeof current!=="undefined"&&current!==null'))break;
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  const w=frame.contentWindow,d=w.document;
+  check(w.eval('current!==null'),'Sample analysis did not finish');
+  const snapshot=()=>w.eval('JSON.stringify({source:$("source").value,analyzedSource,allMethods,testsByMethod,selected:current.id,covered:[...summary().covered].sort(),totals:summary().totals})');
+  const rejects=async(action,message)=>{
+    const before=snapshot();let rejected=false;
+    try{await action();}catch{rejected=true;}
+    check(rejected,message+': accepted invalid import');check(snapshot()===before,message+': changed current work');
+    check(!d.getElementById('analyze-btn').disabled&&!d.getElementById('import-btn').disabled,message+': controls stayed disabled');
+  };
+  w.eval('selectMethod(0);clearTests();addTest("Observed",Object.values(current.suggestions)[0],"observed");addTest("Simulation",Object.values(current.suggestions)[1],"simulated")');
+  const report=clone(w.createReport());
+  check(report.schemaVersion===2&&report.source===w.eval('analyzedSource'),'Export is not self-contained');
+  check(report.traces.length===2,'Export traces missing');
+  const originalEditor=d.getElementById('source').value;
+  d.getElementById('source').value='Unanalyzed draft text';
+  check(w.createReport().source===report.source,'Export associated graph with unanalyzed draft');
+  d.getElementById('source').value=originalEditor;
+  w.eval('selectMethod(1);clearTests();addTest("Other method",Object.values(current.suggestions)[0])');
+  const other=clone(w.eval('tests()'));
+  const duplicate=await w.importReport(clone(report));
+  check(duplicate.added===0&&w.eval('tests().length')===2,'Repeated report duplicated traces');
+  check(w.eval('JSON.stringify(testsByMethod[allMethods[1].id])')===JSON.stringify(other),'Import removed another method traces');
+  const legacy=clone(report);delete legacy.source;delete legacy.schemaVersion;
+  legacy.graph.nodes.reverse();legacy.graph.edges.reverse();legacy.summary={covered:999999};legacy.requirements=[];
+  w.clearTests();const imported=await w.importReport(legacy);
+  check(imported.added===2&&w.eval('tests().length')===2,'Legacy report did not restore traces');
+  check(w.eval('tests()[0].origin')==='observed'&&w.eval('tests()[1].origin')==='simulated','Import changed trace origins');
+  check(w.eval('summary().covered.size')<999999,'Import trusted reported coverage');
+  check(w.eval('Object.isFrozen(tests()[0])&&Object.isFrozen(tests()[0].path)'),'Imported trace is mutable');
+  results.push('Round trip: source-inclusive and legacy exports, duplicate merging, method isolation, origins and recomputed coverage passed');
+  d.getElementById('source').value='class Imported {int f(int x){int a=1;a+=x;if(x>0)return a;return 0;}}';
+  check(await w.analyze(),'Custom source failed');
+  w.eval('addTest("Imported trace",Object.values(current.suggestions)[0],"observed")');
+  const custom=clone(w.createReport());
+  d.getElementById('source').value='class Other {void run(){int n=1;n++;}}';check(await w.analyze(),'Other source failed');
+  const oldCustom=clone(custom);delete oldCustom.source;delete oldCustom.schemaVersion;
+  await rejects(()=>w.importReport(oldCustom),'Legacy mismatch');
+  // Exercise the actual file-input event, including the error panel.
+  const transfer=new w.DataTransfer();transfer.items.add(new w.File([JSON.stringify(custom)],'report.json',{type:'application/json'}));
+  d.getElementById('report-file').files=transfer.files;d.getElementById('report-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  for(let i=0;i<200;i++){
+    if(w.eval('current.name')===custom.method&&w.eval('tests().length')===1)break;
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }
+  check(w.eval('current.name')===custom.method,'File input did not import report');
+  check(d.getElementById('source').value===custom.source&&w.eval('tests().length')===1,'File input did not restore source/traces');
+  check(w.eval('activeTab')==='tests','Import did not show test coverage');
+  check(!d.querySelector('.report-error:not([hidden])'),'Successful import showed error');
+  const badJson=new w.DataTransfer();badJson.items.add(new w.File(['not JSON'],'bad.json',{type:'application/json'}));
+  const beforeBadFile=snapshot();d.getElementById('report-file').files=badJson.files;d.getElementById('report-file').dispatchEvent(new w.Event('change',{bubbles:true}));
+  for(let i=0;i<100&&d.getElementById('report-error').hidden;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  check(!d.getElementById('report-error').hidden&&snapshot()===beforeBadFile,'Invalid file did not preserve work/show error');
+  check(d.getElementById('report-file').value==='','File picker was not reset');
+  results.push('File input: different-source replacement, test coverage navigation and visible errors passed');
+  for(const [name,mutate] of [
+    ['wrong tool',r=>r.tool='Other'],['future schema',r=>r.schemaVersion=999],
+    ['missing graph',r=>delete r.graph],['graph mismatch',r=>r.graph.nodes[0].label+=' changed'],
+    ['duplicate graph nodes',r=>r.graph.nodes.push(r.graph.nodes[0])],
+    ['unknown node',r=>r.traces[0].path.splice(1,0,'N999999')],
+    ['broken edge',r=>r.traces[0].path=[r.graph.entry,r.graph.exit]],
+    ['wrong endpoints',r=>r.traces[0].path.reverse()],['wrong origin',r=>r.traces[0].origin='unknown'],
+    ['wrong path type',r=>r.traces[0].path='N0'],['wrong name',r=>r.traces[0].name={}],
+    ['invalid source',r=>r.source='class A { int f( { }'],['source type',r=>r.source={}],
+    ['atomic validation',r=>r.traces.push({...r.traces[0],path:['bad','path']})]
+  ]){
+    const invalid=clone(custom);mutate(invalid);await rejects(()=>w.importReport(invalid),name);
+  }
+  await rejects(()=>w.importReportFile(new w.File(['{'],'broken.json')),'Malformed JSON');
+  await rejects(()=>w.importReportFile({size:26*1024*1024,text:()=>{throw new Error('Oversized file was read');}}),'Oversized file');
+  const fetch=w.fetch;w.fetch=async()=>{throw new Error('Offline');};
+  try{await rejects(()=>w.importReport(clone(custom)),'Network error');}finally{w.fetch=fetch;}
+  await w.importReportFile(new w.File(['\uFEFF'+JSON.stringify(custom)],'bom.json'));
+  check(w.eval('tests().length')===1,'BOM/repeated report duplicated data');
+  results.push('Validation: malformed files, graph mismatches, invalid traces, unsupported schemas, size limits and network failures preserve current work');
+  frame.style.width='375px';await new Promise(resolve=>setTimeout(resolve,100));
+  check(d.getElementById('import-btn').getBoundingClientRect().width>0,'Import hidden on mobile');
+  check(d.getElementById('export-btn').getBoundingClientRect().width>0,'Export hidden on mobile');
+  check(d.getElementById('import-btn').getBoundingClientRect().right<=375,'Import outside mobile viewport');
+  results.push('Mobile import/export controls passed');
+  return {passed:true,checks,results};
+}
+window.reportChecks=run().then(value=>{
+  document.getElementById('results').textContent=results.join('\n')+'\nAll '+checks+' checks passed.';
+  document.getElementById('results').className='pass';return value;
+}).catch(error=>{
+  document.getElementById('results').textContent=results.join('\n')+'\nFAILED: '+error.stack;
+  document.getElementById('results').className='fail';return {passed:false,checks,results,error:error.stack};
+});
+</script></html>

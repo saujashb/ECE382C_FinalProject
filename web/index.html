@@ -30,9 +30,10 @@
     <main class="main">
       <div class="topbar">
         <div><div class="eyebrow">PROJECT WORKSPACE <span class="slash">/</span> ANALYZER</div><h1>Control flow, clarified<span class="heading-dot">.</span></h1><p>Explore execution paths. Measure structural coverage. Find what you're missing.</p></div>
-        <div class="topbar-right"><button id="export-btn" class="outlined-btn export-btn">↓ &nbsp; Export report</button> <span class="live-indicator"><i></i> Ready to analyze</span></div>
+        <div class="topbar-right report-actions"><button id="import-btn" class="outlined-btn">&uarr; &nbsp; Import report</button><input id="report-file" type="file" accept=".json,application/json" aria-label="Choose a FlowScope report" hidden /><button id="export-btn" class="outlined-btn export-btn">↓ &nbsp; Export report</button> <span class="live-indicator"><i></i> Ready to analyze</span></div>
       </div>
 
+      <div id="report-error" class="report-error" role="alert" hidden></div>
       <div class="stat-grid" id="stats">
         <div class="stat-card"><div class="stat-label">CFG NODES <span class="mini-icon">▦</span></div><div class="stat-value" id="stat-nodes">—</div><div class="stat-caption">Control-flow building blocks</div></div>
         <div class="stat-card"><div class="stat-label">EDGES <span class="mini-icon">⤴</span></div><div class="stat-value" id="stat-edges">—</div><div class="stat-caption">Possible transitions</div></div>
@@ -50,9 +51,10 @@
           <div class="tools"><button class="icon-btn" id="zoom-out" title="Zoom out">−</button><span id="zoom-display">100%</span><button class="icon-btn" id="zoom-in" title="Zoom in">+</button><button class="icon-btn" id="zoom-reset" title="Reset zoom">⤢</button></div>
         </div>
         <div class="panel active" id="panel-graph">
-          <div class="graph-toolbar"><div class="toolbar-text"><strong id="graph-title">Control flow graph</strong><span id="graph-subtitle">Analyze a Java method to generate its CFG.</span></div><button class="outlined-btn" id="fit-btn">⤢ &nbsp; Fit view</button></div>
-          <div id="graph-scroll" class="graph-scroll"><svg id="graph" role="img" aria-label="Java control flow graph"></svg></div>
-          <div class="graph-footer"><div class="legend"><span><i class="lg-entry"></i> Start / exit</span><span><i class="lg-decision"></i> Decision</span><span><i class="lg-action"></i> Statement</span><span><i class="lg-highlight"></i> Selected path</span></div><div class="legend-tip">Click a node for details</div></div>
+          <div class="graph-toolbar"><div class="toolbar-text"><strong id="graph-title">Control flow graph</strong><span id="graph-subtitle">Analyze a Java method to generate its CFG.</span></div><div class="graph-view-tools"><label class="group-toggle"><input type="checkbox" id="group-statements" checked /> Group straight-line statements</label><button class="outlined-btn" id="fit-btn">⤢ &nbsp; Fit view</button></div></div>
+          <div id="graph-status" class="graph-status" role="status" aria-live="polite"></div>
+          <div id="graph-scroll" class="graph-scroll"><svg id="graph" role="group" aria-label="Java control flow graph"></svg></div>
+          <div class="graph-footer"><div class="legend"><span><i class="lg-entry"></i> Start / exit</span><span><i class="lg-decision"></i> Decision</span><span><i class="lg-action"></i> Statement</span><span><i class="lg-highlight"></i> Selected path</span></div><div class="legend-tip">Click a node or block for details</div></div>
           <div id="node-detail" class="node-detail" hidden></div>
         </div>
         <div class="panel" id="panel-requirements">
@@ -72,6 +74,10 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status"></div>
+  <script src="/vendor/elkjs/elk.bundled.js"></script>
+  <script src="/graph-view.js"></script>
+  <script src="/coverage.js"></script>
+  <script src="/report.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

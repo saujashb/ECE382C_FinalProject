@@ -50,43 +50,57 @@ public final class PathAnalysis {
         }
         return null;
     }
-    private static List<List<String>> primePaths(Map<String,List<String>> adjacency) {
-        List<List<String>> simple=new ArrayList<>();
-        for(String start:adjacency.keySet()) {
-            LinkedHashSet<String> visited=new LinkedHashSet<>();visited.add(start);
-            ArrayList<String> path=new ArrayList<>();path.add(start);
-            dfs(start,start,adjacency,visited,path,simple);
-        }
-        // Sort longest first, so a simple path is prime iff it isn't contained in a longer simple path.
-        simple.sort(Comparator.<List<String>>comparingInt(List::size).reversed()
-                .thenComparing(p->String.join("-",p)));
+    // Package-private so regression checks and benchmarks can compare enumerators directly.
+    static List<List<String>> primePaths(Map<String,List<String>> adjacency) {
+        Map<String,List<String>> incoming=new HashMap<>();
+        for(String node:adjacency.keySet()) incoming.put(node,new ArrayList<>());
+        for(var edge:adjacency.entrySet()) for(String to:edge.getValue()) incoming.get(to).add(edge.getKey());
         List<List<String>> prime=new ArrayList<>();
-        for(List<String> candidate:simple) {
-            boolean contained=false;
-            for(List<String> longer:simple) {
-                if(longer.size()<=candidate.size()) break;
-                if(containsSubpath(longer,candidate)) {contained=true;break;}
-            }
-            if(!contained) prime.add(candidate);
-            if(prime.size()>2000) throw new IllegalArgumentException("More than 2,000 prime paths. Try a smaller method.");
+        int[] explored={0};
+        for(String start:adjacency.keySet()) {
+            Set<String> visited=new HashSet<>();visited.add(start);
+            ArrayList<String> path=new ArrayList<>();path.add(start);
+            dfs(start,start,adjacency,incoming,visited,path,prime,explored);
         }
+        // Keep the original order: requirement IDs and suggested walks remain stable.
+        prime.sort(Comparator.<List<String>>comparingInt(List::size).reversed()
+                .thenComparing(p->String.join("-",p)));
         return prime;
     }
+    private static void exploredPath(int[] explored) {
+        // Count every explored simple path/cycle, including those we no longer retain.
+        if(++explored[0]>6000) throw new IllegalArgumentException("Path enumeration exceeded 6,000 simple paths. Analyze a smaller method.");
+    }
+    private static void addPrime(List<String> path,List<List<String>> prime) {
+        prime.add(List.copyOf(path));
+        if(prime.size()>2000) throw new IllegalArgumentException("More than 2,000 prime paths. Try a smaller method.");
+    }
     private static void dfs(String start,String current,Map<String,List<String>> adj,
-                            LinkedHashSet<String> visited,List<String> path,List<List<String>> all) {
-        all.add(List.copyOf(path));
-        if(all.size()>6000) throw new IllegalArgumentException("Path enumeration exceeded 6,000 simple paths. Analyze a smaller method.");
+                            Map<String,List<String>> incoming,Set<String> visited,
+                            List<String> path,List<List<String>> prime,int[] explored) {
+        exploredPath(explored);
+        boolean forwardExtendable=false;
         for(String next:adj.getOrDefault(current,List.of())) {
             if(next.equals(start)) {
-                ArrayList<String> cycle=new ArrayList<>(path);cycle.add(start);
-                all.add(cycle);
-                if(all.size()>6000) throw new IllegalArgumentException("Path enumeration exceeded 6,000 simple paths. Analyze a smaller method.");
+                // Every simple cycle is prime. Retain all rotations, as before.
+                forwardExtendable=true;
+                exploredPath(explored);
+                path.add(start);
+                addPrime(path,prime);
+                path.remove(path.size()-1);
             } else if(!visited.contains(next)) {
+                forwardExtendable=true;
                 visited.add(next);path.add(next);
-                dfs(start,next,adj,visited,path,all);
+                dfs(start,next,adj,incoming,visited,path,prime,explored);
                 path.remove(path.size()-1);visited.remove(next);
             }
         }
+        if(forwardExtendable) return;
+        // An open path is prime exactly when neither end can be extended.
+        // A predecessor equal to current would close a cycle (already handled above).
+        for(String previous:incoming.get(start))
+            if(!visited.contains(previous) || previous.equals(current)) return;
+        addPrime(path,prime);
     }
     public static boolean containsSubpath(List<String> complete,List<String> requirement) {
         if(requirement.size()>complete.size()) return false;
