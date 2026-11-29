@@ -52,6 +52,7 @@ The main launch script recompiles `src/*.java` into `build/`, then launches a se
 5. Click **Simulate** to add that *hypothetical* walk as an example path. It contributes to the trace-coverage calculation, but **does not constitute evidence that a real test executed it**.
 6. Open **Test coverage** to enter actual recorded node traces (e.g. `N13 N9 N10 N0` on the included `categorize` sample), with spaces, commas or arrow characters between IDs. Only ENTRY-to-EXIT walks whose consecutive node pairs are CFG edges will be accepted.
 7. View coverage percentages for each criterion; export a full JSON report with the **Export report** button.
+8. Use **Import report** to reopen an exported JSON report. New exports include the analyzed Java source and the selected method's traces. Older exports without source require their matching source to be analyzed first.
 
 ## Features
 
@@ -124,6 +125,8 @@ ECE382C_FinalProject/
     app.js                 SVG rendering, coverage, filters, and forms
     coverage.js            Per-trace coverage cache and reference counts
     coverage-tests.html    Differential coverage and UI checks
+    report.js              Report parsing, graph signatures, trace validation
+    report-tests.html      Import round-trip and failure checks
     graph-view.js          Display grouping and cached routed layouts
     graph-view-tests.html  Browser geometry and interaction checks
     vendor/elkjs/          Local layout engine, license, package provenance
@@ -140,6 +143,8 @@ Graph layout separates forward flow from DFS feedback edges so loop bodies stay 
 Statement grouping is a display projection only: the original nodes, edges, requirement IDs, traces, coverage percentages, and JSON exports remain statement-level. Groups follow single-successor/single-predecessor chains of ordinary actions, leaving decisions, loop headers, jumps, ENTRY, and EXIT separate. Group details expose every original statement; highlights distinguish selected statements within a group.
 
 Coverage is maintained incrementally per method. Adding a trace computes its covered requirement IDs once; reference counts track how many traces cover each requirement. Removing a trace updates only its cached IDs, so requirements remain covered while another trace still covers them. Summary views and exports reuse cached totals. Clearing traces releases their cached sets, and successful fresh analysis resets all method caches. Trace records and node sequences are immutable, while exported traces retain their existing `name`, `path`, and `origin` fields. The cache uses additional memory proportional to the covered requirement IDs retained per trace.
+
+Reports exported by this version include `schemaVersion: 2` and the Java source used for the displayed analysis. Unanalyzed editor changes are not substituted for that source. Import runs fresh local analysis, checks the report graph against the selected method, validates every ENTRY-to-EXIT trace, and recomputes coverage rather than trusting saved summaries or requirement flags. Trace names and observed/simulated origins are preserved. Imports for the same source merge traces without duplicate name/path pairs and retain other methods' traces; a different-source report replaces the workspace only after all validation succeeds. Older reports without source can be imported when their matching source is already analyzed. Invalid files or failed analysis leave the current workspace intact. Import accepts JSON files up to 25 MB.
 
 ## Scope and important limitations
 
@@ -185,6 +190,8 @@ Stored-path counts measure retained completed node sequences, not peak heap usag
 Open **http://localhost:8080/graph-view-tests.html** while the server is running to run browser regression checks. These verify that routed edge segments avoid nodes, edge segments do not overlap in the fixtures, labels stay clear of nodes, forward flow remains downward, grouping preserves the original graph and coverage, and expansion/collapse, partial highlighting, cached zoom, fit, rapid method switching, and mobile controls work. Fixtures include branches, nested loops, switches, early returns, self-loops, and methods without reachable exits.
 
 Open **http://localhost:8080/coverage-tests.html** to run incremental coverage checks. They compare cached results with independent full recalculation after additions, overlapping removals, repeated clearing, and seeded mixed operations. They also verify method isolation, invalid/duplicate rejection, immutable traces, export compatibility, fresh-analysis resets, and that summary reads/removals do not repeat subpath matching.
+
+Open **http://localhost:8080/report-tests.html** to run report-import checks for source-inclusive/legacy round trips, duplicate merging, method isolation, file input and mobile controls, recomputed coverage, preserved origins, malformed files, graph mismatches, invalid traces, size limits, and network failures. These checks verify that failed imports preserve the existing workspace.
 
 UI interaction checks were also performed in a Chromium browser for requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
 

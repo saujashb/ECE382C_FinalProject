@@ -33,6 +33,7 @@ const TYPES = ['node', 'edge', 'edge-pair', 'prime'];
 const LABELS = {'node':'Node','edge':'Edge','edge-pair':'Edge pair','prime':'Prime path'};
 let allMethods = [], current = null, testsByMethod = {}, activeTab = 'graph', zoom = 1, highlighted = [], selectedNode = null, noticeTimer;
 let graphView=null, drawSequence=0;
+let analyzedSource=null,analysisSequence=0;
 let coverageByMethod=new WeakMap();
 const emptyCoverage=new TraceCoverage([]);
 
@@ -45,18 +46,79 @@ function coverageFor(method=current){
 }
 function summary(){return current?coverageFor().summary:emptyCoverage.summary;}
 function updateSourceCount(){$('source-lines').textContent=$('source').value.split('\n').length+' lines';}
+async function requestAnalysis(code){
+  const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'text/plain; charset=UTF-8'},body:code});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'Analysis failed.');
+  return data.methods;
+}
+function analysisBusy(busy){
+  $('analyze-btn').disabled=busy;$('import-btn').disabled=busy;
+  $('example-btn').disabled=busy;
+  $('analyze-btn').innerHTML=busy?'Analyzing...':'<span>&#x2301;</span> Analyze source <span class="arrow">&rarr;</span>';
+}
+function installAnalysis(methods,code,traces={},coverage=new WeakMap(),index=0){
+  allMethods=methods;analyzedSource=code;testsByMethod=traces;coverageByMethod=coverage;
+  highlighted=[];selectedNode=null;
+  $('method-select').innerHTML=methods.map((m,i)=>`<option value="${i}">${escapeHTML(m.name)}</option>`).join('');
+  selectMethod(index);
+}
+function reportError(message=''){
+  $('report-error').textContent=message;$('report-error').hidden=!message;
+}
 async function analyze(){
-  const code=$('source').value.trim();
-  const button=$('analyze-btn');button.disabled=true;button.innerHTML='Analyzing…';
+  const code=$('source').value.trim(),sequence=++analysisSequence;
+  analysisBusy(true);reportError();
   try{
-    const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'text/plain; charset=UTF-8'},body:code});
-    const data=await response.json();
-    if(!response.ok)throw new Error(data.error||'Analysis failed.');
-    allMethods=data.methods;testsByMethod={};coverageByMethod=new WeakMap();highlighted=[];selectedNode=null;
-    $('method-select').innerHTML=allMethods.map((m,i)=>`<option value="${i}">${escapeHTML(m.name)}</option>`).join('');
-    selectMethod(0);switchTab('graph');toast(`Analyzed ${allMethods.length} Java method${allMethods.length===1?'':'s'}.`);
-  }catch(error){toast('Analysis error: '+error.message);$('notices').textContent='Analysis error: '+error.message;}
-  finally{button.disabled=false;button.innerHTML='<span>⌁</span> Analyze source <span class="arrow">→</span>';}
+    const methods=await requestAnalysis(code);if(sequence!==analysisSequence)return false;
+    installAnalysis(methods,code);switchTab('graph');
+    toast(`Analyzed ${methods.length} Java method${methods.length===1?'':'s'}.`);return true;
+  }catch(error){
+    if(sequence===analysisSequence){toast('Analysis error: '+error.message);$('notices').textContent='Analysis error: '+error.message;}
+    return false;
+  }finally{if(sequence===analysisSequence)analysisBusy(false);}
+}
+async function importReport(report){
+  FlowReport.validate(report);
+  const code=report.source===undefined?analyzedSource:report.source.trim();
+  if(!code)throw new Error('This older report has no source code. Analyze its original Java source first, then import it again.');
+  const sequence=++analysisSequence;analysisBusy(true);reportError();
+  try{
+    // Analyze first, then validate every trace before replacing any current work.
+    const methods=await requestAnalysis(code);
+    if(sequence!==analysisSequence)return null;
+    const signature=FlowReport.signature(report.graph);
+    const index=methods.findIndex(m=>m.name===report.method&&FlowReport.signature(m)===signature);
+    if(index<0)throw new Error(report.source===undefined?
+      'This older report does not match the analyzed source. Analyze its original Java source first, then import it again.':
+      'The report graph does not match its source code. Your current work has been kept.');
+    const method=methods[index],imported=FlowReport.traces(method,report.traces);
+    const staged={},coverage=new WeakMap(),sameSource=code===analyzedSource;
+    if(sameSource)for(const previous of allMethods){
+      const previousTraces=testsByMethod[previous.id]||[];if(!previousTraces.length)continue;
+      const target=methods.find(m=>m.name===previous.name&&FlowReport.signature(m)===FlowReport.signature(previous));
+      if(!target)throw new Error('The current traces do not match the fresh analysis. Your current work has been kept.');
+      staged[target.id]=FlowReport.traces(target,previousTraces);
+    }
+    const traces=staged[method.id]||[];let added=0;
+    for(const trace of imported){
+      if(traces.some(t=>t.name===trace.name&&t.path.length===trace.path.length&&t.path.every((id,i)=>id===trace.path[i])))continue;
+      traces.push(trace);added++;
+    }
+    staged[method.id]=traces;
+    for(const m of methods)if(staged[m.id]?.length){
+      const cache=new TraceCoverage(m.requirements);for(const trace of staged[m.id])cache.add(trace);coverage.set(m,cache);
+    }
+    if(!sameSource){$('source').value=code;updateSourceCount();}
+    installAnalysis(methods,code,staged,coverage,index);switchTab('tests');
+    toast(`Imported ${added} trace${added===1?'':'s'} for ${method.name}.`);
+    return {added,method:method.name};
+  }finally{if(sequence===analysisSequence)analysisBusy(false);}
+}
+async function importReportFile(file){
+  if(!file)return null;
+  if(file.size>FlowReport.maxBytes)throw new Error('The report exceeds the 25 MB import limit.');
+  return importReport(FlowReport.parse(await file.text()));
 }
 function selectMethod(index){
   current=allMethods[index]||null;highlighted=[];selectedNode=null;zoom=1;
@@ -200,11 +262,11 @@ function showNode(node){
   }
   if(activeTab!=='graph')switchTab('graph');
 }
-function exportReport(){
-  if(!current){toast('Analyze source before exporting.');return;}
+function createReport(){
+  if(!current)throw new Error('Analyze source before exporting.');
   const s=summary();
-  const report={
-    tool:'FlowScope',generatedAt:new Date().toISOString(),method:current.name,
+  return {
+    tool:'FlowScope',schemaVersion:2,source:analyzedSource,generatedAt:new Date().toISOString(),method:current.name,
     notes:['Statement-level CFG, not expression-level CFG.','Coverage includes hypothetical simulations if added; distinguish origin from observed traces.','Prime paths use exact contiguous tours. Suggestions are graph-valid but not necessarily feasible.'],
     graph:{entry:current.entry,exit:current.exit,nodes:current.nodes,edges:current.edges},
     warnings:current.warnings,
@@ -212,7 +274,10 @@ function exportReport(){
     summary:{covered:s.covered.size,total:current.requirements.length,byCriterion:s.totals},
     requirements:current.requirements.map(r=>({...r,covered:s.covered.has(r.id),suggestion:current.suggestions[r.id]||null}))
   };
-  const blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});
+}
+function exportReport(){
+  if(!current){toast('Analyze source before exporting.');return;}
+  const blob=new Blob([JSON.stringify(createReport(),null,2)],{type:'application/json'});
   const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;
   a.download='flowscope-'+current.name.replace(/[^a-z0-9]+/gi,'-').toLowerCase()+'.json';
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -332,6 +397,12 @@ $('group-statements').addEventListener('change',()=>{
   graphView.setGrouping($('group-statements').checked);$('node-detail').hidden=true;drawGraph();
 });
 $('export-btn').addEventListener('click',exportReport);
+$('import-btn').addEventListener('click',()=>{$('report-file').value='';$('report-file').click();});
+$('report-file').addEventListener('change',async()=>{
+  try{await importReportFile($('report-file').files[0]);}
+  catch(error){reportError('Import failed: '+error.message);toast('Report import failed.');}
+  finally{$('report-file').value='';}
+});
 $('type-summary').addEventListener('click',event=>{
   const button=event.target.closest('[data-coverage-type]');
   if(!button)return;

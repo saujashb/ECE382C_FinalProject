@@ -49,3 +49,9 @@
 @media(max-width:600px){.graph-view-tools{justify-content:flex-start}.graph-toolbar{padding:14px}.group-toggle{font-size:10px}.block-statement{flex-wrap:wrap;gap:6px}}
 
 .graph-edge-halo{fill:none;stroke:#fdfdff;stroke-width:6;stroke-linejoin:round;pointer-events:none}
+
+.report-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.report-actions .export-btn{margin-right:0}
+.report-error{padding:12px 15px;margin-top:18px;border:1px solid #f0c8ce;background:#fff5f6;color:#aa354a;border-radius:9px;font-size:12px;line-height:1.5}
+@media(max-width:940px){.topbar{flex-wrap:wrap}.topbar-right.report-actions{display:flex;padding-top:0}.report-actions .export-btn{display:inline-flex}}
+@media(max-width:600px){.report-actions .live-indicator{display:none}}

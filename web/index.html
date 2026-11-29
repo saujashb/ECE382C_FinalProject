@@ -30,9 +30,10 @@
     <main class="main">
       <div class="topbar">
         <div><div class="eyebrow">PROJECT WORKSPACE <span class="slash">/</span> ANALYZER</div><h1>Control flow, clarified<span class="heading-dot">.</span></h1><p>Explore execution paths. Measure structural coverage. Find what you're missing.</p></div>
-        <div class="topbar-right"><button id="export-btn" class="outlined-btn export-btn">↓ &nbsp; Export report</button> <span class="live-indicator"><i></i> Ready to analyze</span></div>
+        <div class="topbar-right report-actions"><button id="import-btn" class="outlined-btn">&uarr; &nbsp; Import report</button><input id="report-file" type="file" accept=".json,application/json" aria-label="Choose a FlowScope report" hidden /><button id="export-btn" class="outlined-btn export-btn">↓ &nbsp; Export report</button> <span class="live-indicator"><i></i> Ready to analyze</span></div>
       </div>
 
+      <div id="report-error" class="report-error" role="alert" hidden></div>
       <div class="stat-grid" id="stats">
         <div class="stat-card"><div class="stat-label">CFG NODES <span class="mini-icon">▦</span></div><div class="stat-value" id="stat-nodes">—</div><div class="stat-caption">Control-flow building blocks</div></div>
         <div class="stat-card"><div class="stat-label">EDGES <span class="mini-icon">⤴</span></div><div class="stat-value" id="stat-edges">—</div><div class="stat-caption">Possible transitions</div></div>
@@ -76,6 +77,7 @@
   <script src="/vendor/elkjs/elk.bundled.js"></script>
   <script src="/graph-view.js"></script>
   <script src="/coverage.js"></script>
+  <script src="/report.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
