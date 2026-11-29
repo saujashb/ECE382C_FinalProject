@@ -122,6 +122,8 @@ ECE382C_FinalProject/
     index.html             Dashboard markup
     styles.css             Responsive app styles
     app.js                 SVG rendering, coverage, filters, and forms
+    coverage.js            Per-trace coverage cache and reference counts
+    coverage-tests.html    Differential coverage and UI checks
     graph-view.js          Display grouping and cached routed layouts
     graph-view-tests.html  Browser geometry and interaction checks
     vendor/elkjs/          Local layout engine, license, package provenance
@@ -136,6 +138,8 @@ The original proposal mentioned **JavaParser** and a library such as **JGraphT**
 Graph layout separates forward flow from DFS feedback edges so loop bodies stay below their headers and loop returns use side attachment points. Distinct edge ports and spacing reduce overlapping routes; labels have reserved space and white backgrounds. Node dimensions follow the visible text without reducing font sizes; compact spacing and smaller ENTRY/EXIT boxes reduce unused graph area. Layout results are cached across zoom, trace highlighting, and tab changes. Complex graphs may still contain edge crossings.
 
 Statement grouping is a display projection only: the original nodes, edges, requirement IDs, traces, coverage percentages, and JSON exports remain statement-level. Groups follow single-successor/single-predecessor chains of ordinary actions, leaving decisions, loop headers, jumps, ENTRY, and EXIT separate. Group details expose every original statement; highlights distinguish selected statements within a group.
+
+Coverage is maintained incrementally per method. Adding a trace computes its covered requirement IDs once; reference counts track how many traces cover each requirement. Removing a trace updates only its cached IDs, so requirements remain covered while another trace still covers them. Summary views and exports reuse cached totals. Clearing traces releases their cached sets, and successful fresh analysis resets all method caches. Trace records and node sequences are immutable, while exported traces retain their existing `name`, `path`, and `origin` fields. The cache uses additional memory proportional to the covered requirement IDs retained per trace.
 
 ## Scope and important limitations
 
@@ -179,6 +183,8 @@ A local Java 27 run produced the following results. Each case receives 30 warm-u
 Stored-path counts measure retained completed node sequences, not peak heap usage. Both algorithms also retain DFS working state. Enumeration remains exponential in the worst case, and the original limits remain in place. The original implementation is retained in `PrimePathComparison` for validation and benchmarking only; production analysis uses the new enumerator.
 
 Open **http://localhost:8080/graph-view-tests.html** while the server is running to run browser regression checks. These verify that routed edge segments avoid nodes, edge segments do not overlap in the fixtures, labels stay clear of nodes, forward flow remains downward, grouping preserves the original graph and coverage, and expansion/collapse, partial highlighting, cached zoom, fit, rapid method switching, and mobile controls work. Fixtures include branches, nested loops, switches, early returns, self-loops, and methods without reachable exits.
+
+Open **http://localhost:8080/coverage-tests.html** to run incremental coverage checks. They compare cached results with independent full recalculation after additions, overlapping removals, repeated clearing, and seeded mixed operations. They also verify method isolation, invalid/duplicate rejection, immutable traces, export compatibility, fresh-analysis resets, and that summary reads/removals do not repeat subpath matching.
 
 UI interaction checks were also performed in a Chromium browser for requirements, hypothetical trace addition, graph highlighting, and coverage percentages.
 

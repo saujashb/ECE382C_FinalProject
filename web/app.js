@@ -33,27 +33,17 @@ const TYPES = ['node', 'edge', 'edge-pair', 'prime'];
 const LABELS = {'node':'Node','edge':'Edge','edge-pair':'Edge pair','prime':'Prime path'};
 let allMethods = [], current = null, testsByMethod = {}, activeTab = 'graph', zoom = 1, highlighted = [], selectedNode = null, noticeTimer;
 let graphView=null, drawSequence=0;
+let coverageByMethod=new WeakMap();
+const emptyCoverage=new TraceCoverage([]);
 
 function escapeHTML(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function toast(message){const t=$('toast');t.textContent=message;t.classList.add('show');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>t.classList.remove('show'),3200);}
 function tests(){return current?(testsByMethod[current.id]||[]):[];}
-function summary(){
-  if(!current)return {covered:new Set(),totals:Object.fromEntries(TYPES.map(t=>[t,{covered:0,total:0}]))};
-  const covered=new Set(),totals=Object.fromEntries(TYPES.map(t=>[t,{covered:0,total:0}]));
-  for(const r of current.requirements){
-    const ct=totals[r.type];ct.total++;
-    if(tests().some(test=>hasSubpath(test.path,r.path))){covered.add(r.id);ct.covered++;}
-  }
-  return {covered,totals};
+function coverageFor(method=current){
+  if(!coverageByMethod.has(method))coverageByMethod.set(method,new TraceCoverage(method.requirements));
+  return coverageByMethod.get(method);
 }
-function hasSubpath(path,sub){
-  if(sub.length>path.length)return false;
-  outer:for(let i=0;i<=path.length-sub.length;i++){
-    for(let j=0;j<sub.length;j++)if(path[i+j]!==sub[j])continue outer;
-    return true;
-  }
-  return false;
-}
+function summary(){return current?coverageFor().summary:emptyCoverage.summary;}
 function updateSourceCount(){$('source-lines').textContent=$('source').value.split('\n').length+' lines';}
 async function analyze(){
   const code=$('source').value.trim();
@@ -62,7 +52,7 @@ async function analyze(){
     const response=await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'text/plain; charset=UTF-8'},body:code});
     const data=await response.json();
     if(!response.ok)throw new Error(data.error||'Analysis failed.');
-    allMethods=data.methods;testsByMethod={};highlighted=[];selectedNode=null;
+    allMethods=data.methods;testsByMethod={};coverageByMethod=new WeakMap();highlighted=[];selectedNode=null;
     $('method-select').innerHTML=allMethods.map((m,i)=>`<option value="${i}">${escapeHTML(m.name)}</option>`).join('');
     selectMethod(0);switchTab('graph');toast(`Analyzed ${allMethods.length} Java method${allMethods.length===1?'':'s'}.`);
   }catch(error){toast('Analysis error: '+error.message);$('notices').textContent='Analysis error: '+error.message;}
@@ -291,9 +281,19 @@ function addTest(name,path,origin='observed'){
   if(error){$('test-error').textContent=error;return false;}
   const arr=testsByMethod[current.id]||[];
   if(arr.some(t=>t.name===name&&t.path.join(',')===path.join(','))){toast('That test path is already recorded.');return false;}
-  arr.push({name:name.trim()||'Untitled test',path:[...path],origin});testsByMethod[current.id]=arr;
+  const trace=Object.freeze({name:name.trim()||'Untitled test',path:Object.freeze([...path]),origin});
+  coverageFor().add(trace);arr.push(trace);testsByMethod[current.id]=arr;
   $('test-name').value=`Test ${arr.length+1}`;$('test-path').value='';$('test-error').textContent='';
   updateAll();return true;
+}
+function removeTest(index){
+  if(!current)return false;
+  const arr=tests(),trace=arr[index];if(!trace)return false;
+  coverageFor().remove(trace);arr.splice(index,1);updateAll();return true;
+}
+function clearTests(){
+  if(!current)return;
+  coverageFor().clear();testsByMethod[current.id]=[];updateAll();
 }
 function renderTests(){
   const counts=summary().totals;
@@ -308,7 +308,7 @@ function renderTests(){
     const el=document.createElement('div');el.className='test-item';
     el.innerHTML=`<div class="test-item-top"><strong>${escapeHTML(test.name)}</strong><span class="trace-origin ${test.origin==='simulated'?'simulation':''}">${test.origin==='simulated'?'SIMULATED':'OBSERVED'}</span><div><button class="view-test">View</button><button class="remove-test" aria-label="Remove ${escapeHTML(test.name)}">Remove</button></div></div><small>${escapeHTML(test.path.join(' → '))}</small>`;
     el.querySelector('.view-test').addEventListener('click',()=>{highlighted=test.path;switchTab('graph');toast('Highlighted test trace.');});
-    el.querySelector('.remove-test').addEventListener('click',()=>{testsByMethod[current.id].splice(i,1);updateAll();});
+    el.querySelector('.remove-test').addEventListener('click',()=>removeTest(i));
     list.appendChild(el);
   });
 }
@@ -346,6 +346,6 @@ $('add-test').addEventListener('click',()=>{
   const path=parsePath($('test-path').value);
   if(addTest($('test-name').value,path))toast('Test path added and coverage recalculated.');
 });
-$('clear-tests').addEventListener('click',()=>{if(current){testsByMethod[current.id]=[];updateAll();toast('Test traces cleared.');}});
+$('clear-tests').addEventListener('click',()=>{if(current){clearTests();toast('Test traces cleared.');}});
 window.addEventListener('resize',()=>{if(activeTab==='graph')drawGraph();});
 analyze();
